@@ -3834,6 +3834,148 @@ namespace SaveroApp
             return fullPath;
         }
 
+        private static string NormalizeAlphaNum(string input)
+        {
+            if (string.IsNullOrEmpty(input)) return "";
+            var sb = new StringBuilder(input.Length);
+            foreach (char c in input)
+            {
+                if (char.IsLetterOrDigit(c)) sb.Append(char.ToLowerInvariant(c));
+            }
+            return sb.ToString();
+        }
+
+        private static bool IsRuntimeEngineSubfolder(string dirName)
+        {
+            if (string.IsNullOrEmpty(dirName)) return true;
+            string n = NormalizeAlphaNum(dirName);
+            switch (n)
+            {
+                case "internal":
+                case "bin":
+                case "lib":
+                case "libs":
+                case "locale":
+                case "locales":
+                case "resources":
+                case "runtimes":
+                case "nodemodules":
+                case "pycache":
+                case "x64":
+                case "x86":
+                case "amd64":
+                case "win32":
+                case "win64":
+                case "assets":
+                case "icons":
+                case "fonts":
+                case "shaders":
+                case "docs":
+                case "doc":
+                case "help":
+                case "licenses":
+                case "legal":
+                case "samples":
+                case "examples":
+                case "tests":
+                case "test":
+                case "tools":
+                case "redist":
+                case "vcredist":
+                case "directx":
+                case "dotnet":
+                case "jre":
+                case "jdk":
+                case "java":
+                case "python":
+                case "cef":
+                case "webview2":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static int ScorePortableSubfolder(string folderPath, DateTime exeWriteUtc, bool hasPortableMarker)
+        {
+            int score = 0;
+            int configCount = 0;
+            int binCount = 0;
+            bool newerThanExe = false;
+            int scanned = 0;
+
+            try
+            {
+                if (exeWriteUtc != DateTime.MinValue && Directory.GetLastWriteTimeUtc(folderPath) > exeWriteUtc.AddMinutes(5))
+                    newerThanExe = true;
+
+                var dirsToScan = new List<string> { folderPath };
+                try
+                {
+                    foreach (var sub in Directory.GetDirectories(folderPath))
+                    {
+                        string sn = Path.GetFileName(sub);
+                        if (!string.IsNullOrEmpty(sn) && !IsJunkSubfolder(sn) && !IsRuntimeEngineSubfolder(sn))
+                            dirsToScan.Add(sub);
+                        if (dirsToScan.Count >= 12) break;
+                    }
+                }
+                catch { }
+
+                foreach (var dir in dirsToScan)
+                {
+                    string[] files;
+                    try { files = Directory.GetFiles(dir); }
+                    catch { continue; }
+
+                    foreach (var f in files)
+                    {
+                        if (++scanned > 200) break;
+                        string name = Path.GetFileName(f).ToLowerInvariant();
+                        string ext = Path.GetExtension(name);
+
+                        if (ext == ".dll" || ext == ".exe" || ext == ".pyd" || ext == ".so" || ext == ".sys" || ext == ".ocx")
+                        {
+                            binCount++;
+                            continue;
+                        }
+
+                        if (ext == ".ini" || ext == ".json" || ext == ".xml" || ext == ".yaml" || ext == ".yml" ||
+                            ext == ".toml" || ext == ".cfg" || ext == ".conf" || ext == ".db" || ext == ".sqlite" ||
+                            ext == ".sqlite3" || ext == ".dat" || ext == ".plist" || ext == ".prefs" || ext == ".sav" ||
+                            ext == ".state" || ext == ".m3u" || ext == ".m3u8")
+                        {
+                            if (name == "package.json" || name == "manifest.json" || name == "tsconfig.json" ||
+                                name.EndsWith(".deps.json") || name.EndsWith(".runtimeconfig.json"))
+                                continue;
+
+                            configCount++;
+                            if (!newerThanExe && exeWriteUtc != DateTime.MinValue)
+                            {
+                                try
+                                {
+                                    if (File.GetLastWriteTimeUtc(f) > exeWriteUtc.AddMinutes(5))
+                                        newerThanExe = true;
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    if (scanned > 200) break;
+                }
+            }
+            catch { }
+
+            if (configCount >= 1) score += 25;
+            if (configCount >= 3) score += 15;
+            if (newerThanExe) score += 30;
+            if (hasPortableMarker && configCount > 0 && binCount == 0) score += 25;
+            if (binCount > 0 && configCount == 0) score -= 100;
+            else if (binCount > configCount * 3 && binCount > 5) score -= 40;
+
+            return score;
+        }
+
         private static bool IsIgnoredAutoDetectFolder(string dirName, string fullPath)
         {
             if (string.IsNullOrEmpty(dirName)) return true;
@@ -4587,20 +4729,36 @@ namespace SaveroApp
 
                     if (!inSystemProtectedDir)
                     {
-                        string[] portableFolderNames = new string[]
+                        var normalizedPortableNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                         {
-                            "data", "config", "configs", "settings", "profile", "profiles", "presets",
-                            "themes", "skins", "mods", "modssource", "plugins", "scripts",
-                            "saves", "save", "instances", "userdata", "user_data", "tdata"
+                            "data", "appdata", "config", "configs", "configuration", "settings",
+                            "profile", "profiles", "presets", "themes", "skins", "mods", "modssource",
+                            "plugins", "scripts", "saves", "save", "savedata", "instances",
+                            "userdata", "tdata", "user", "state", "storage", "prefs", "preferences",
+                            "playlists", "db", "database"
                         };
 
-                        foreach (var pfn in portableFolderNames)
+                        bool hasPortableMarker =
+                            File.Exists(Path.Combine(exeDir, "portable")) ||
+                            File.Exists(Path.Combine(exeDir, "portable.txt")) ||
+                            File.Exists(Path.Combine(exeDir, "portable.dat")) ||
+                            File.Exists(Path.Combine(exeDir, ".portable"));
+                        DateTime exeWriteUtc = DateTime.MinValue;
+                        try { exeWriteUtc = File.GetLastWriteTimeUtc(targetPath); } catch { }
+
+                        foreach (var subDir in Directory.GetDirectories(exeDir))
                         {
-                            if (IsJunkSubfolder(pfn)) continue;
-                            string candidateDir = Path.Combine(exeDir, pfn);
-                            if (Directory.Exists(candidateDir) && !IsIgnoredAutoDetectFolder(pfn, candidateDir))
+                            string dirName = Path.GetFileName(subDir);
+                            if (string.IsNullOrEmpty(dirName) || IsJunkSubfolder(dirName) || IsRuntimeEngineSubfolder(dirName)) continue;
+                            if (IsIgnoredAutoDetectFolder(dirName, subDir)) continue;
+
+                            string normName = NormalizeAlphaNum(dirName);
+                            int score = normalizedPortableNames.Contains(normName) ? 50 : 0;
+                            score += ScorePortableSubfolder(subDir, exeWriteUtc, hasPortableMarker);
+
+                            if (score >= 45)
                             {
-                                AddUniquePath(result.Paths, ConvertToPortablePath(candidateDir));
+                                AddUniquePath(result.Paths, ConvertToPortablePath(subDir));
                             }
                         }
 
