@@ -8,7 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
-namespace SaveroApp
+namespace ClearCoreApp
 {
     public class ModernInfoDialog : Window
     {

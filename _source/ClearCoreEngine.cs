@@ -13,7 +13,7 @@ using System.Windows;
 using System.Windows.Interop;
 using Microsoft.Win32;
 
-namespace SaveroApp
+namespace ClearCoreApp
 {
     public static class WindowHelper
     {
@@ -1659,7 +1659,7 @@ namespace SaveroApp
 
         public static string GetManifestFilePath()
         {
-            string saveroDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Savero");
+            string saveroDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClearCore");
             if (!Directory.Exists(saveroDir)) Directory.CreateDirectory(saveroDir);
             string targetPath = Path.Combine(saveroDir, "manifest.yaml");
 
@@ -1700,7 +1700,7 @@ namespace SaveroApp
 
                 using (var wc = new System.Net.WebClient())
                 {
-                    wc.Headers[System.Net.HttpRequestHeader.UserAgent] = "Savero/2.0";
+                    wc.Headers[System.Net.HttpRequestHeader.UserAgent] = "ClearCore/2.0";
                     wc.Encoding = Encoding.UTF8;
                     wc.DownloadFile(downloadUrl, targetPath);
                 }
@@ -1722,12 +1722,12 @@ namespace SaveroApp
 
         public static void SyncScannerConfig(AppConfig cfg)
         {
-            // Встроенный сканер Savero работает напрямую в памяти
+            // Встроенный сканер ClearCore работает напрямую в памяти
         }
 
         public static void ImportScannerConfig(AppConfig cfg)
         {
-            // Встроенный сканер Savero работает напрямую в памяти
+            // Встроенный сканер ClearCore работает напрямую в памяти
         }
 
         public static string FindRclonePath(AppConfig cfg)
@@ -1848,7 +1848,7 @@ namespace SaveroApp
             }
 
             string localFolder = GetStorageRoot(cfg);
-            string remoteDest = cfg.rcloneRemote.TrimEnd(':') + ":Savero";
+            string remoteDest = cfg.rcloneRemote.TrimEnd(':') + ":ClearCore";
             string args = string.Format("sync \"{0}\" \"{1}\" {2}", localFolder, remoteDest, cfg.rcloneArgs ?? "--fast-list --ignore-checksum");
 
             if (logCallback != null) logCallback(string.Format(isEn ? "Syncing with cloud {0}..." : "Синхронизация с облаком {0}...", remoteDest));
@@ -2991,7 +2991,7 @@ namespace SaveroApp
 
             // 5. Создание архива ZIP
             // ВАЖНО: пакуем Storage\Games и Storage\Apps напрямую через ZipArchive, БЕЗ промежуточного
-            // копирования в %TEMP%\Savero_Pack_<guid>. Иначе длинные имена файлов (например, кэш картинок
+            // копирования в %TEMP%\ClearCore_Pack_<guid>. Иначе длинные имена файлов (например, кэш картинок
             // gravecord — 222 символа) вместе с ~78-символьным префиксом временной папки превышают лимит
             // MAX_PATH в 260 символов (.NET Framework), и вся упаковка падала с PathTooLongException.
             // Имена записей в архиве — относительные: "Games/..." и "Apps/...".

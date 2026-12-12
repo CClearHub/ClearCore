@@ -26,7 +26,7 @@ using Rectangle = System.Windows.Shapes.Rectangle;
 using TextBox = System.Windows.Controls.TextBox;
 using Cursors = System.Windows.Input.Cursors;
 
-namespace SaveroApp
+namespace ClearCoreApp
 {
     public class MainWindow : Window
     {
@@ -2006,7 +2006,7 @@ namespace SaveroApp
                             string tempZip = Path.Combine(BackupEngine.AppDir, "rclone_temp.zip");
                             using (var wc = new System.Net.WebClient())
                             {
-                                wc.Headers[System.Net.HttpRequestHeader.UserAgent] = "Savero/2.0";
+                                wc.Headers[System.Net.HttpRequestHeader.UserAgent] = "ClearCore/2.0";
                                 wc.DownloadFile(zipUrl, tempZip);
                             }
                             using (var archive = System.IO.Compression.ZipFile.OpenRead(tempZip))
@@ -6002,13 +6002,13 @@ namespace SaveroApp
             {
                 try
                 {
-                    string args = string.Format("/create /tn \"Savero_Startup\" /tr \"\\\"{0}\\\" --silent\" /sc onlogon /f", exePath);
+                    string args = string.Format("/create /tn \"ClearCore_Startup\" /tr \"\\\"{0}\\\" --silent\" /sc onlogon /f", exePath);
                     Process.Start(new ProcessStartInfo("schtasks.exe", args) { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
                     Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"Backuper_Startup\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
-                    BackupEngine.Log("Зарегистрирована задача автозапуска: Savero_Startup");
+                    BackupEngine.Log("Зарегистрирована задача автозапуска: ClearCore_Startup");
 
                     // Разрешаем выполнение от батареи (для ноутбуков)
-                    string psCmd = "$t = Get-ScheduledTask -TaskName 'Savero_Startup' -ErrorAction SilentlyContinue; if ($t) { $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; Set-ScheduledTask $t }";
+                    string psCmd = "$t = Get-ScheduledTask -TaskName 'ClearCore_Startup' -ErrorAction SilentlyContinue; if ($t) { $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; Set-ScheduledTask $t }";
                     Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + psCmd + "\"") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
                 }
                 catch { }
@@ -6017,7 +6017,7 @@ namespace SaveroApp
             {
                 try
                 {
-                    Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"Savero_Startup\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
+                    Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"ClearCore_Startup\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
                     Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"Backuper_Startup\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
                 }
                 catch { }
@@ -6027,13 +6027,13 @@ namespace SaveroApp
             {
                 try
                 {
-                    string args = string.Format("/create /tn \"Savero_Shutdown\" /tr \"\\\"{0}\\\" --silent\" /sc onevent /ec System /mo \"*[System[(EventID=1074)]]\" /f", exePath);
+                    string args = string.Format("/create /tn \"ClearCore_Shutdown\" /tr \"\\\"{0}\\\" --silent\" /sc onevent /ec System /mo \"*[System[(EventID=1074)]]\" /f", exePath);
                     Process.Start(new ProcessStartInfo("schtasks.exe", args) { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
                     Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"Backuper_Shutdown\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
-                    BackupEngine.Log("Зарегистрирована задача завершения: Savero_Shutdown");
+                    BackupEngine.Log("Зарегистрирована задача завершения: ClearCore_Shutdown");
 
                     // Разрешаем выполнение от батареи (для ноутбуков)
-                    string psCmd = "$t = Get-ScheduledTask -TaskName 'Savero_Shutdown' -ErrorAction SilentlyContinue; if ($t) { $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; Set-ScheduledTask $t }";
+                    string psCmd = "$t = Get-ScheduledTask -TaskName 'ClearCore_Shutdown' -ErrorAction SilentlyContinue; if ($t) { $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; Set-ScheduledTask $t }";
                     Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + psCmd + "\"") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
                 }
                 catch { }
@@ -6042,7 +6042,7 @@ namespace SaveroApp
             {
                 try
                 {
-                    Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"Savero_Shutdown\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
+                    Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"ClearCore_Shutdown\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
                     Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"Backuper_Shutdown\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
                 }
                 catch { }

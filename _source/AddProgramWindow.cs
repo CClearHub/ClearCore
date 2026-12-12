@@ -20,7 +20,7 @@ using OpenFileDialog = System.Windows.Forms.OpenFileDialog;
 using Orientation = System.Windows.Controls.Orientation;
 using TextBox = System.Windows.Controls.TextBox;
 
-namespace SaveroApp
+namespace ClearCoreApp
 {
     public class AddProgramWindow : Window
     {

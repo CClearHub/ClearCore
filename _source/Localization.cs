@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace SaveroApp
+namespace ClearCoreApp
 {
     public static class I18n
     {

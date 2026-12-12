@@ -10,7 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 
-namespace SaveroApp
+namespace ClearCoreApp
 {
     public class ScannerWindow : Window
     {
@@ -203,7 +203,7 @@ namespace SaveroApp
 
             _btnAddSelected = CreateStyledButton(I18n.CurrentLanguage == "en" ? "➕ Add Selected to ClearCore" : "➕ Добавить выбранные в ClearCore", true, true, 14.5, new CornerRadius(22));
             _btnAddSelected.IsEnabled = false;
-            _btnAddSelected.Click += (s, e) => AddSelectedGamesToSavero();
+            _btnAddSelected.Click += (s, e) => AddSelectedGamesToClearCore();
             bottomButtonsPanel.Children.Add(_btnAddSelected);
 
             var btnClose = CreateStyledButton(I18n.CurrentLanguage == "en" ? "Close" : "Закрыть", false, false, 14.5, new CornerRadius(22));
@@ -494,7 +494,7 @@ namespace SaveroApp
             _btnAddSelected.IsEnabled = selectedCount > 0;
         }
 
-        private void AddSelectedGamesToSavero()
+        private void AddSelectedGamesToClearCore()
         {
             var toAdd = _detectedGames.Where(x => x.isSelected && !x.alreadyAdded).ToList();
             if (toAdd.Count == 0) return;
