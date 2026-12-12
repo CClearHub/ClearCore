@@ -4753,13 +4753,13 @@ namespace SaveroApp
                         DateTime exeWriteUtc = DateTime.MinValue;
                         try { exeWriteUtc = File.GetLastWriteTimeUtc(targetPath); } catch { }
 
-                        // Recursive BFS up to depth 3 so nested portable layouts (e.g. App\PortableData) are found cleanly
+                        // Recursive BFS up to depth 6 so even deeply nested portable layouts are found cleanly
                         var queue = new Queue<Tuple<string, int>>();
                         foreach (var subDir in Directory.GetDirectories(exeDir))
                             queue.Enqueue(Tuple.Create(subDir, 1));
 
                         int visitedDirs = 0;
-                        while (queue.Count > 0 && visitedDirs < 60)
+                        while (queue.Count > 0 && visitedDirs < 120)
                         {
                             var item = queue.Dequeue();
                             string curDir = item.Item1;
@@ -4781,7 +4781,7 @@ namespace SaveroApp
                                 continue; // Already captured this data folder; no need to descend into it
                             }
 
-                            if (depth < 3)
+                            if (depth < 6)
                             {
                                 try
                                 {
