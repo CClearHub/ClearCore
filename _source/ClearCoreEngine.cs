@@ -3896,10 +3896,11 @@ namespace SaveroApp
             }
         }
 
-        private static int ScorePortableSubfolder(string folderPath, DateTime exeWriteUtc, bool hasPortableMarker)
+        private static int ScorePortableSubfolder(string folderPath, DateTime exeWriteUtc, bool hasPortableMarker, bool isNamedDataFolder)
         {
             int score = 0;
             int configCount = 0;
+            int directConfigCount = 0;
             int binCount = 0;
             bool newerThanExe = false;
             int scanned = 0;
@@ -3950,6 +3951,8 @@ namespace SaveroApp
                                 continue;
 
                             configCount++;
+                            if (string.Equals(dir, folderPath, StringComparison.OrdinalIgnoreCase))
+                                directConfigCount++;
                             if (!newerThanExe && exeWriteUtc != DateTime.MinValue)
                             {
                                 try
@@ -3965,6 +3968,10 @@ namespace SaveroApp
                 }
             }
             catch { }
+
+            // Container folders (e.g. "App\") with no direct configs should let BFS descend into "App\PortableData\"
+            if (!isNamedDataFolder && directConfigCount == 0)
+                return 0;
 
             if (configCount >= 1) score += 25;
             if (configCount >= 3) score += 15;
@@ -4731,7 +4738,7 @@ namespace SaveroApp
                     {
                         var normalizedPortableNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                         {
-                            "data", "appdata", "config", "configs", "configuration", "settings",
+                            "data", "appdata", "portabledata", "config", "configs", "configuration", "settings",
                             "profile", "profiles", "presets", "themes", "skins", "mods", "modssource",
                             "plugins", "scripts", "saves", "save", "savedata", "instances",
                             "userdata", "tdata", "user", "state", "storage", "prefs", "preferences",
@@ -4746,19 +4753,42 @@ namespace SaveroApp
                         DateTime exeWriteUtc = DateTime.MinValue;
                         try { exeWriteUtc = File.GetLastWriteTimeUtc(targetPath); } catch { }
 
+                        // Recursive BFS up to depth 3 so nested portable layouts (e.g. App\PortableData) are found cleanly
+                        var queue = new Queue<Tuple<string, int>>();
                         foreach (var subDir in Directory.GetDirectories(exeDir))
+                            queue.Enqueue(Tuple.Create(subDir, 1));
+
+                        int visitedDirs = 0;
+                        while (queue.Count > 0 && visitedDirs < 60)
                         {
-                            string dirName = Path.GetFileName(subDir);
+                            var item = queue.Dequeue();
+                            string curDir = item.Item1;
+                            int depth = item.Item2;
+                            visitedDirs++;
+
+                            string dirName = Path.GetFileName(curDir);
                             if (string.IsNullOrEmpty(dirName) || IsJunkSubfolder(dirName) || IsRuntimeEngineSubfolder(dirName)) continue;
-                            if (IsIgnoredAutoDetectFolder(dirName, subDir)) continue;
+                            if (IsIgnoredAutoDetectFolder(dirName, curDir)) continue;
 
                             string normName = NormalizeAlphaNum(dirName);
-                            int score = normalizedPortableNames.Contains(normName) ? 50 : 0;
-                            score += ScorePortableSubfolder(subDir, exeWriteUtc, hasPortableMarker);
+                            bool isNamedDataFolder = normalizedPortableNames.Contains(normName);
+                            int score = isNamedDataFolder ? 50 : 0;
+                            score += ScorePortableSubfolder(curDir, exeWriteUtc, hasPortableMarker, isNamedDataFolder);
 
                             if (score >= 45)
                             {
-                                AddUniquePath(result.Paths, ConvertToPortablePath(subDir));
+                                AddUniquePath(result.Paths, ConvertToPortablePath(curDir));
+                                continue; // Already captured this data folder; no need to descend into it
+                            }
+
+                            if (depth < 3)
+                            {
+                                try
+                                {
+                                    foreach (var childDir in Directory.GetDirectories(curDir))
+                                        queue.Enqueue(Tuple.Create(childDir, depth + 1));
+                                }
+                                catch { }
                             }
                         }
 
