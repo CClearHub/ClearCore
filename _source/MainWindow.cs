@@ -987,7 +987,7 @@ namespace ClearCoreApp
                 var dlg = new Window
                 {
                     Title = title,
-                    Width = 450,
+                    Width = 490,
                     SizeToContent = SizeToContent.Height,
                     Owner = this,
                     WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -996,7 +996,7 @@ namespace ClearCoreApp
                 };
                 WindowHelper.ApplyWindowTheme(dlg, _config);
 
-                var body = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+                var body = new StackPanel { Margin = new Thickness(26, 4, 26, 22) };
                 body.Children.Add(new TextBlock
                 {
                     Text = msg,
