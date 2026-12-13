@@ -1203,8 +1203,6 @@ namespace ClearCoreApp
     {
         public string id { get; set; }
         public string name { get; set; }
-        public string itemType { get; set; }
-        public string description { get; set; }
         public long totalBytes { get; set; }
         public int fileCount { get; set; }
         public List<string> paths { get; set; }
@@ -1214,7 +1212,6 @@ namespace ClearCoreApp
 
         public DetectedGame()
         {
-            itemType = "Game";
             paths = new List<string>();
             registryKeys = new List<string>();
             isSelected = true;
@@ -2045,11 +2042,7 @@ namespace ClearCoreApp
             // 3. Исключение системных файлов библиотек и движков (Electron/Chromium/Vulkan/DirectX)
             if (name == "vk_swiftshader_icd.json" || name.StartsWith("vulkan_icd") || name == "dxil.json" ||
                 name == "package.json" || name == "package-lock.json" || name == "tsconfig.json" ||
-                name == "icudtl.dat" || name == "v8_context_snapshot.bin" || name == "snapshot_blob.bin" ||
-                name == "login data" || name == "login data-journal" ||
-                name == "login data for account" || name == "login data for account-journal" ||
-                name == "ya passman data" || name == "ya passman data-journal" ||
-                name == "cookies" || name == "cookies-journal")
+                name == "icudtl.dat" || name == "v8_context_snapshot.bin" || name == "snapshot_blob.bin")
             {
                 return true;
             }
@@ -2073,10 +2066,6 @@ namespace ClearCoreApp
                 lower.Contains(@"\cache_data\") || lower.Contains(@"/cache_data/") || lower.EndsWith(@"\cache_data") || lower.EndsWith(@"/cache_data") ||
                 lower.Contains(@"\shared dictionary\") || lower.Contains(@"/shared dictionary/") || lower.EndsWith(@"\shared dictionary") || lower.EndsWith(@"/shared dictionary") ||
                 lower.Contains(@"\session storage\") || lower.Contains(@"/session storage/") || lower.EndsWith(@"\session storage") || lower.EndsWith(@"/session storage") ||
-                lower.Contains(@"\safe browsing\") || lower.Contains(@"/safe browsing/") || lower.EndsWith(@"\safe browsing") ||
-                lower.Contains(@"\safebrowsing\") || lower.Contains(@"/safebrowsing/") || lower.EndsWith(@"\safebrowsing") ||
-                lower.Contains(@"\optimization_guide") || lower.Contains(@"\optimizationguide") ||
-                lower.Contains(@"\media cache\") || lower.Contains(@"\cache2\") || lower.Contains(@"\startupcache\") ||
                 lower.Contains(@"\__pycache__\") || lower.Contains(@"/__pycache__/") || lower.EndsWith(@"\__pycache__") || lower.EndsWith(@"/__pycache__") ||
                 lower.Contains(@"\node_modules\.cache\") || lower.Contains(@"/node_modules/.cache/") ||
                 lower.Contains(@"\deriveddatacache\") || lower.Contains(@"/deriveddatacache/") ||
@@ -2454,20 +2443,6 @@ namespace ClearCoreApp
             catch (Exception ex)
             {
                 Log("Ошибка сканирования стандартных папок: " + ex.Message);
-            }
-
-            // 4. Автопоиск установленных браузеров (Chromium и Gecko) как обычных программ (App)
-            try
-            {
-                foreach (var br in BrowserEngine.ScanInstalledBrowsers(currentConfig))
-                {
-                    if (!foundGames.ContainsKey(br.id))
-                        foundGames[br.id] = br;
-                }
-            }
-            catch (Exception ex)
-            {
-                Log("Ошибка сканирования браузеров: " + ex.Message);
             }
 
             return foundGames.Values.OrderBy(x => x.alreadyAdded).ThenBy(x => x.name).ToList();
@@ -2993,16 +2968,7 @@ namespace ClearCoreApp
                         {
                             string subFolderName = Path.GetFileName(expanded.TrimEnd('\\', '/'));
                             string destSubDir = Path.Combine(targetDir, subFolderName);
-                            long dirSize = 0;
-                            BrowserProfileInfo browserInfo;
-                            if (BrowserEngine.TryDetectBrowserProfileRoot(expanded, item.name, out browserInfo))
-                            {
-                                dirSize = BrowserEngine.BackupBrowserRoot(expanded, destSubDir, targetDir, browserInfo, ref filesCopied, cfg);
-                            }
-                            else
-                            {
-                                dirSize = CopyDirectorySmart(expanded, destSubDir, ref filesCopied, cfg);
-                            }
+                            long dirSize = CopyDirectorySmart(expanded, destSubDir, ref filesCopied, cfg);
                             itemBytes += dirSize;
                         }
                         catch (Exception ex)
@@ -3308,10 +3274,6 @@ namespace ClearCoreApp
                     batSb.AppendLine(")");
                 }
 
-                string browserNote = BrowserEngine.BuildBrowserRestoreNote(item, isEn);
-                if (!string.IsNullOrEmpty(browserNote))
-                    docSb.Append(browserNote);
-
                 docSb.AppendLine("--------------------------------------------------------------------------------");
                 if (isEn)
                 {
@@ -3553,7 +3515,7 @@ namespace ClearCoreApp
             catch { }
         }
 
-        internal static bool CopyFileWithRetry(string sourcePath, string destPath, int maxRetries = 3)
+        private static bool CopyFileWithRetry(string sourcePath, string destPath, int maxRetries = 3)
         {
             if (string.IsNullOrEmpty(sourcePath) || string.IsNullOrEmpty(destPath)) return false;
             try
@@ -4454,7 +4416,7 @@ namespace ClearCoreApp
             catch { return path.Replace('/', '\\').TrimEnd('\\'); }
         }
 
-        internal static void AddUniquePath(List<string> paths, string candidate)
+        private static void AddUniquePath(List<string> paths, string candidate)
         {
             if (paths == null || string.IsNullOrWhiteSpace(candidate)) return;
             string normCand = NormalizeComparablePath(candidate);
@@ -4550,17 +4512,6 @@ namespace ClearCoreApp
             // 1. Точные правила для популярных программ и утилит кастомизации Windows (не обрывают дальнейший поиск)
             string exeLower = exeName.ToLowerInvariant();
             string prodLower = cleanName.ToLowerInvariant();
-
-            // 0. Специализированный детектор браузеров (Chromium & Gecko + Portable)
-            if (BrowserEngine.TryDetectBrowserForExecutable(targetPath, exeDir, exeLower, prodLower, result))
-            {
-                result.StatusMessage = string.Format(
-                    I18n.CurrentLanguage == "en"
-                        ? "✅ Browser detected: {0} ({1} profile path(s))"
-                        : "✅ Браузер определён: {0} (найдено путей профиля: {1})",
-                    result.SuggestedName, result.Paths.Count);
-                return result;
-            }
 
             // Windhawk (с анализом windhawk.ini, ModsSource и HKLM/HKCU реестра)
             if (exeLower == "windhawk" || prodLower.Contains("windhawk"))
@@ -5539,7 +5490,7 @@ namespace ClearCoreApp
 
     public static class UpdateManager
     {
-        public const string CURRENT_VERSION = "1.0.4";
+        public const string CURRENT_VERSION = "1.0.3";
         public const string LATEST_RELEASE_API = "https://api.github.com/repos/reonsyy/ClearCore/releases/latest";
         public const string LATEST_RELEASE_WEB = "https://github.com/reonsyy/ClearCore/releases/latest";
 

@@ -390,11 +390,7 @@ namespace ClearCoreApp
             }
             else
             {
-                bool isApp = string.Equals(game.itemType, "App", StringComparison.OrdinalIgnoreCase);
-                string badgeTxt = isApp
-                    ? (I18n.CurrentLanguage == "en" ? "New app" : "Новая программа")
-                    : (I18n.CurrentLanguage == "en" ? "New game" : "Новая игра");
-                var newBadge = CreateBadge(badgeTxt, _pal.AccentSoftBrush, _pal.AccentLightBrush);
+                var newBadge = CreateBadge(I18n.CurrentLanguage == "en" ? "New game" : "Новая игра", _pal.AccentSoftBrush, _pal.AccentLightBrush);
                 newBadge.Margin = new Thickness(8, 0, 0, 0);
                 titleRow.Children.Add(newBadge);
             }
@@ -510,11 +506,9 @@ namespace ClearCoreApp
                 {
                     id = g.id,
                     name = g.name,
-                    type = string.IsNullOrEmpty(g.itemType) ? "Game" : g.itemType,
+                    type = "Game",
                     enabled = true,
-                    description = !string.IsNullOrEmpty(g.description)
-                        ? g.description
-                        : (I18n.CurrentLanguage == "en" ? "Auto-detected via PCGamingWiki database" : "Автоматически найдено через базу PCGamingWiki"),
+                    description = I18n.CurrentLanguage == "en" ? "Auto-detected via PCGamingWiki database" : "Автоматически найдено через базу PCGamingWiki",
                     paths = g.paths,
                     registryKeys = g.registryKeys,
                     lastSize = g.totalBytes,

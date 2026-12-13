@@ -15,7 +15,7 @@ set SRC=%~dp0
  /r:%NET%\System.IO.Compression.FileSystem.dll ^
  /r:%NET%\WPF\WindowsBase.dll /r:%NET%\WPF\PresentationCore.dll ^
  /r:%NET%\WPF\PresentationFramework.dll ^
- "%SRC%AddProgramWindow.cs" "%SRC%BrowserEngine.cs" "%SRC%ConstellationCanvas.cs" "%SRC%Localization.cs" ^
+ "%SRC%AddProgramWindow.cs" "%SRC%ConstellationCanvas.cs" "%SRC%Localization.cs" ^
  "%SRC%MainWindow.cs" "%SRC%ModernDialog.cs" "%SRC%ClearCoreEngine.cs" "%SRC%ScannerWindow.cs"
 
 if errorlevel 1 (echo BUILD FAILED) else (echo BUILD OK)
