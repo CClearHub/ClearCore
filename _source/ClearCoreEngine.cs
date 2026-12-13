@@ -278,14 +278,52 @@ namespace ClearCoreApp
             System.Windows.Media.Color sideBase = AppearanceHelper.AdjustColor(bg, sideDelta);
             System.Windows.Media.Color brdBase = AppearanceHelper.AdjustColor(bg, brdDelta);
 
-            System.Windows.Media.Color surfCol = cfg.glassTheme
-                ? System.Windows.Media.Color.FromArgb(170, surfBase.R, surfBase.G, surfBase.B) : surfBase;
-            System.Windows.Media.Color modalCol = cfg.glassTheme
-                ? System.Windows.Media.Color.FromArgb(205, modalBase.R, modalBase.G, modalBase.B) : modalBase;
-            System.Windows.Media.Color sideCol = cfg.glassTheme
-                ? System.Windows.Media.Color.FromArgb(185, sideBase.R, sideBase.G, sideBase.B) : sideBase;
-            System.Windows.Media.Color brdCol = cfg.glassTheme
-                ? System.Windows.Media.Color.FromArgb(145, brdBase.R, brdBase.G, brdBase.B) : brdBase;
+            string gs = string.IsNullOrEmpty(cfg.glassStyle)
+                ? (cfg.glassTheme ? "frosted" : "off")
+                : cfg.glassStyle.Trim().ToLowerInvariant();
+            bool isGlass = gs != "off";
+
+            byte surfA = 255, modalA = 255, sideA = 255, brdA = 255;
+            byte accA = 255, accHoverA = 255, accLightA = 255, accBrdA = (byte)(isGlass ? 140 : 165);
+            double accTint = 0.0;
+
+            if (gs == "transparent")
+            {
+                surfA = 115; modalA = 155; sideA = 130; brdA = 115; accA = 80; accHoverA = 120; accLightA = 210; accBrdA = 130;
+            }
+            else if (gs == "frosted")
+            {
+                surfA = 170; modalA = 205; sideA = 185; brdA = 150; accA = 95; accHoverA = 135; accLightA = 215; accBrdA = 140;
+            }
+            else if (gs == "blurred")
+            {
+                surfA = 140; modalA = 185; sideA = 155; brdA = 135; accA = 90; accHoverA = 130; accLightA = 215; accBrdA = 145;
+            }
+            else if (gs == "liquid")
+            {
+                surfA = 135; modalA = 175; sideA = 150; brdA = 185; accA = 115; accHoverA = 155; accLightA = 225; accBrdA = 175; accTint = 0.30;
+            }
+            else if (gs == "liquid3d")
+            {
+                surfA = 150; modalA = 195; sideA = 165; brdA = 220; accA = 125; accHoverA = 165; accLightA = 235; accBrdA = 200; accTint = 0.45;
+            }
+
+            if (accTint > 0.0)
+            {
+                brdBase = System.Windows.Media.Color.FromRgb(
+                    (byte)Math.Round(brdBase.R * (1.0 - accTint) + accent.R * accTint),
+                    (byte)Math.Round(brdBase.G * (1.0 - accTint) + accent.G * accTint),
+                    (byte)Math.Round(brdBase.B * (1.0 - accTint) + accent.B * accTint));
+            }
+
+            System.Windows.Media.Color surfCol = isGlass
+                ? System.Windows.Media.Color.FromArgb(surfA, surfBase.R, surfBase.G, surfBase.B) : surfBase;
+            System.Windows.Media.Color modalCol = isGlass
+                ? System.Windows.Media.Color.FromArgb(modalA, modalBase.R, modalBase.G, modalBase.B) : modalBase;
+            System.Windows.Media.Color sideCol = isGlass
+                ? System.Windows.Media.Color.FromArgb(sideA, sideBase.R, sideBase.G, sideBase.B) : sideBase;
+            System.Windows.Media.Color brdCol = isGlass
+                ? System.Windows.Media.Color.FromArgb(brdA, brdBase.R, brdBase.G, brdBase.B) : brdBase;
 
             System.Windows.Media.Color ctrlCol = AppearanceHelper.AdjustColor(bg, ctrlDelta);
             System.Windows.Media.Color hoverCol = AppearanceHelper.AdjustColor(bg, hoverDelta);
@@ -294,14 +332,14 @@ namespace ClearCoreApp
 
             System.Windows.Media.Color accHoverBase = AppearanceHelper.AdjustColor(accent, isLight ? -18 : 22);
             System.Windows.Media.Color accLightBase = AppearanceHelper.AdjustColor(accent, isLight ? -30 : 42);
-            System.Windows.Media.Color accCol = cfg.glassTheme
-                ? System.Windows.Media.Color.FromArgb(95, accent.R, accent.G, accent.B) : accent;
-            System.Windows.Media.Color accHover = cfg.glassTheme
-                ? System.Windows.Media.Color.FromArgb(135, accHoverBase.R, accHoverBase.G, accHoverBase.B) : accHoverBase;
-            System.Windows.Media.Color accLight = cfg.glassTheme
-                ? System.Windows.Media.Color.FromArgb(215, accLightBase.R, accLightBase.G, accLightBase.B) : accLightBase;
+            System.Windows.Media.Color accCol = isGlass
+                ? System.Windows.Media.Color.FromArgb(accA, accent.R, accent.G, accent.B) : accent;
+            System.Windows.Media.Color accHover = isGlass
+                ? System.Windows.Media.Color.FromArgb(accHoverA, accHoverBase.R, accHoverBase.G, accHoverBase.B) : accHoverBase;
+            System.Windows.Media.Color accLight = isGlass
+                ? System.Windows.Media.Color.FromArgb(accLightA, accLightBase.R, accLightBase.G, accLightBase.B) : accLightBase;
             System.Windows.Media.Color accSoft = System.Windows.Media.Color.FromArgb(isLight ? (byte)40 : (byte)52, accent.R, accent.G, accent.B);
-            System.Windows.Media.Color accBrd = System.Windows.Media.Color.FromArgb(cfg.glassTheme ? (byte)140 : (byte)165, accent.R, accent.G, accent.B);
+            System.Windows.Media.Color accBrd = System.Windows.Media.Color.FromArgb(accBrdA, accent.R, accent.G, accent.B);
 
             double aRatio = accCol.A / 255.0;
             System.Windows.Media.Color effectiveAccent = System.Windows.Media.Color.FromRgb(
@@ -1150,10 +1188,11 @@ namespace ClearCoreApp
         public string constellationColor { get; set; }
         public int contrast { get; set; }
         public bool glassTheme { get; set; }
+        public string glassStyle { get; set; } // "off", "transparent", "frosted", "blurred", "liquid", "liquid3d"
         public string wallpaperPath { get; set; }
         public string wallpaperShowOn { get; set; } // "all", "main"
         public string wallpaperEffect { get; set; } // "none", "dithering", "ascii", "halftone", "scanlines"
-        public string wallpaperScaling { get; set; } // "fill", "fit", "stretch"
+        public string wallpaperScaling { get; set; } // "fill", "fit", "fit_width", "fit_height", "stretch", "original"
         public int wallpaperOpacity { get; set; }
         public int wallpaperSettingsOpacity { get; set; }
         public int wallpaperBlur { get; set; }
@@ -1211,6 +1250,7 @@ namespace ClearCoreApp
             constellationColor = "#A78BFA";
             contrast = 50;
             glassTheme = false;
+            glassStyle = "off";
             wallpaperPath = "";
             wallpaperShowOn = "all";
             wallpaperEffect = "none";
@@ -1404,10 +1444,21 @@ namespace ClearCoreApp
             if (string.IsNullOrEmpty(cfg.constellationColor)) cfg.constellationColor = "#A78BFA";
                         if (!json.Contains("\"contrast\"")) cfg.contrast = 50;
                         cfg.contrast = Math.Max(0, Math.Min(100, cfg.contrast));
+                        if (string.IsNullOrEmpty(cfg.glassStyle))
+                            cfg.glassStyle = cfg.glassTheme ? "frosted" : "off";
+                        else
+                            cfg.glassStyle = cfg.glassStyle.Trim().ToLowerInvariant();
+                        if (cfg.glassStyle != "off" && cfg.glassStyle != "transparent" && cfg.glassStyle != "frosted" &&
+                            cfg.glassStyle != "blurred" && cfg.glassStyle != "liquid" && cfg.glassStyle != "liquid3d")
+                            cfg.glassStyle = cfg.glassTheme ? "frosted" : "off";
+                        cfg.glassTheme = !string.Equals(cfg.glassStyle, "off", StringComparison.OrdinalIgnoreCase);
                         if (cfg.wallpaperPath == null) cfg.wallpaperPath = "";
                         if (string.IsNullOrEmpty(cfg.wallpaperShowOn)) cfg.wallpaperShowOn = "all";
                         if (string.IsNullOrEmpty(cfg.wallpaperEffect)) cfg.wallpaperEffect = "none";
                         if (string.IsNullOrEmpty(cfg.wallpaperScaling)) cfg.wallpaperScaling = "fill";
+                        if (cfg.wallpaperScaling != "fill" && cfg.wallpaperScaling != "fit" && cfg.wallpaperScaling != "fit_width" &&
+                            cfg.wallpaperScaling != "fit_height" && cfg.wallpaperScaling != "stretch" && cfg.wallpaperScaling != "original")
+                            cfg.wallpaperScaling = "fill";
                         if (!json.Contains("\"wallpaperOpacity\"")) cfg.wallpaperOpacity = 70;
                         cfg.wallpaperOpacity = Math.Max(0, Math.Min(100, cfg.wallpaperOpacity));
                         if (!json.Contains("\"wallpaperSettingsOpacity\"")) cfg.wallpaperSettingsOpacity = 30;
@@ -5050,7 +5101,29 @@ namespace ClearCoreApp
                 new ThemePresetInfo { Name = "Cyber Cyan", AccentHex = "#38BDF8", BackgroundHex = "#0B1220", TextHex = "#F0F9FF", IsLight = false },
                 new ThemePresetInfo { Name = "Emerald Dark", AccentHex = "#34D399", BackgroundHex = "#0C1514", TextHex = "#ECFDF5", IsLight = false },
                 new ThemePresetInfo { Name = "Rose Dusk", AccentHex = "#FB7185", BackgroundHex = "#191217", TextHex = "#FFF1F2", IsLight = false },
-                new ThemePresetInfo { Name = "Clean Daylight", AccentHex = "#4F46E5", BackgroundHex = "#F1F5F9", TextHex = "#0F172A", IsLight = true }
+                new ThemePresetInfo { Name = "Clean Daylight", AccentHex = "#4F46E5", BackgroundHex = "#F1F5F9", TextHex = "#0F172A", IsLight = true },
+                new ThemePresetInfo { Name = "Matcha", AccentHex = "#78B159", BackgroundHex = "#0E140F", TextHex = "#ECFDF5", IsLight = false },
+                new ThemePresetInfo { Name = "Espresso Amore", AccentHex = "#C68B59", BackgroundHex = "#140F0C", TextHex = "#FDF8F3", IsLight = false },
+                new ThemePresetInfo { Name = "Butterfly Pea", AccentHex = "#60A5FA", BackgroundHex = "#0D1220", TextHex = "#EFF6FF", IsLight = false },
+                new ThemePresetInfo { Name = "Cherry", AccentHex = "#F43F5E", BackgroundHex = "#180D11", TextHex = "#FFF1F2", IsLight = false },
+                new ThemePresetInfo { Name = "Earl Grey", AccentHex = "#94A3B8", BackgroundHex = "#121417", TextHex = "#F1F5F9", IsLight = false },
+                new ThemePresetInfo { Name = "Neon Cyberpunk", AccentHex = "#FACC15", BackgroundHex = "#111018", TextHex = "#FEFCE8", IsLight = false },
+                new ThemePresetInfo { Name = "Macaron", AccentHex = "#F472B6", BackgroundHex = "#171016", TextHex = "#FDF2F8", IsLight = false },
+                new ThemePresetInfo { Name = "Trick or Treat", AccentHex = "#FB923C", BackgroundHex = "#16100B", TextHex = "#FFF7ED", IsLight = false },
+                new ThemePresetInfo { Name = "Mint", AccentHex = "#2DD4BF", BackgroundHex = "#0C1616", TextHex = "#F0FDFA", IsLight = false },
+                new ThemePresetInfo { Name = "Licorice", AccentHex = "#EF4444", BackgroundHex = "#0B0B0D", TextHex = "#F8FAFC", IsLight = false },
+                new ThemePresetInfo { Name = "Blueberry", AccentHex = "#6366F1", BackgroundHex = "#0D1021", TextHex = "#EEF2FF", IsLight = false },
+                new ThemePresetInfo { Name = "Tangerine Dreams", AccentHex = "#F97316", BackgroundHex = "#18110B", TextHex = "#FFF7ED", IsLight = false },
+                new ThemePresetInfo { Name = "Honey", AccentHex = "#EAB308", BackgroundHex = "#16130A", TextHex = "#FEFCE8", IsLight = false },
+                new ThemePresetInfo { Name = "Plum Praline", AccentHex = "#A855F7", BackgroundHex = "#140E1A", TextHex = "#FAF5FF", IsLight = false },
+                new ThemePresetInfo { Name = "Lime", AccentHex = "#84CC16", BackgroundHex = "#0F150A", TextHex = "#F7FEE7", IsLight = false },
+                new ThemePresetInfo { Name = "Oat", AccentHex = "#D6BFA6", BackgroundHex = "#151310", TextHex = "#FAF7F2", IsLight = false },
+                new ThemePresetInfo { Name = "Cinnamon", AccentHex = "#D97706", BackgroundHex = "#16100B", TextHex = "#FFFBEB", IsLight = false },
+                new ThemePresetInfo { Name = "Dragon Fruit", AccentHex = "#EC4899", BackgroundHex = "#180D14", TextHex = "#FDF2F8", IsLight = false },
+                new ThemePresetInfo { Name = "Peach", AccentHex = "#FDA4AF", BackgroundHex = "#181112", TextHex = "#FFF1F2", IsLight = false },
+                new ThemePresetInfo { Name = "Yuzu", AccentHex = "#FDE047", BackgroundHex = "#15140A", TextHex = "#FEFCE8", IsLight = false },
+                new ThemePresetInfo { Name = "Cotton Candy", AccentHex = "#F9A8D4", BackgroundHex = "#161119", TextHex = "#FDF2F8", IsLight = false },
+                new ThemePresetInfo { Name = "Piña Paraíso", AccentHex = "#FBBF24", BackgroundHex = "#15130B", TextHex = "#FFFBEB", IsLight = false }
             };
         }
 
@@ -5353,7 +5426,7 @@ namespace ClearCoreApp
 
     public static class UpdateManager
     {
-        public const string CURRENT_VERSION = "1.0.2";
+        public const string CURRENT_VERSION = "1.0.3";
         public const string LATEST_RELEASE_API = "https://api.github.com/repos/reonsyy/ClearCore/releases/latest";
         public const string LATEST_RELEASE_WEB = "https://github.com/reonsyy/ClearCore/releases/latest";
 

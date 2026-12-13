@@ -134,6 +134,7 @@ namespace ClearCoreApp
         private Button _modeDarkBtn;
         private Button _modeSystemBtn;
         private ComboBox _themePresetCombo;
+        private TextBlock _themeCustomNameText;
         private TextBlock _cleanDaylightHintText;
         private Button _accentSwatchBtn;
         private Button _bgSwatchBtn;
@@ -141,7 +142,7 @@ namespace ClearCoreApp
         private Slider _contrastSlider;
         private TextBlock _contrastValText;
         private Border _contrastValBadge;
-        private CheckBox _glassToggleChk;
+        private ComboBox _glassStyleCombo;
         private CheckBox _animBgToggleChk;
         private Button _constellationSwatchBtn;
 
@@ -372,6 +373,11 @@ namespace ClearCoreApp
             _wallpaperFadeRect = new Rectangle { IsHitTestVisible = false };
             _wallpaperLayer.Children.Add(_wallpaperImage);
             _wallpaperLayer.Children.Add(_wallpaperFadeRect);
+            _wallpaperLayer.SizeChanged += (s, e) =>
+            {
+                if (_config != null && (_config.wallpaperScaling == "fit_width" || _config.wallpaperScaling == "fit_height"))
+                    UpdateWallpaperDisplay();
+            };
             Grid.SetRowSpan(_wallpaperLayer, 3);
             Panel.SetZIndex(_wallpaperLayer, -2);
             mainGrid.Children.Add(_wallpaperLayer);
@@ -530,7 +536,7 @@ namespace ClearCoreApp
                 false);
             _btnBackupNow.Click += (s, e) =>
             {
-                if (MessageBox.Show(I18n.T("ConfirmBackupNowMsg"), I18n.T("ConfirmBackupNowTitle"), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                if (ModernAlertDialog.ShowConfirm(this, I18n.T("ConfirmBackupNowTitle"), I18n.T("ConfirmBackupNowMsg"), _config))
                     RunBackupAsync();
             };
 
@@ -2659,10 +2665,10 @@ namespace ClearCoreApp
             visStack.Children.Add(CreateAppearanceRow("ModeLabel", modeSeg, true));
 
             // 2. Theme Preset ComboBox
-            _themePresetCombo = new ComboBox { Width = 220, FontSize = 13.5 };
+            _themePresetCombo = new ComboBox { Width = 230, FontSize = 13.5 };
             foreach (var p in AppearanceHelper.GetThemePresets())
-                _themePresetCombo.Items.Add(p.Name);
-            _themePresetCombo.Items.Add(I18n.T("ThemeCustom"));
+                _themePresetCombo.Items.Add(CreateThemePresetComboItem(p.Name, p.AccentHex, p.BackgroundHex, false));
+            _themePresetCombo.Items.Add(CreateThemePresetComboItem(I18n.T("ThemeCustom"), _config.accentColor, _config.backgroundColor, true));
             SelectThemePresetInCombo();
             _themePresetCombo.SelectionChanged += (s, e) =>
             {
@@ -2737,7 +2743,7 @@ namespace ClearCoreApp
             themeRowBorder.Child = themeRowGrid;
             visStack.Children.Add(themeRowBorder);
 
-            // 3. Accent Color Swatch Pill
+            // 3. Accent Color Swatch Pill + Reset
             _accentSwatchBtn = CreateColorSwatchButton(_config.accentColor, (hex) =>
             {
                 _config.accentColor = hex;
@@ -2747,9 +2753,10 @@ namespace ClearCoreApp
                 SyncAppearanceControls();
                 ApplyTheme(_config.theme);
             });
-            visStack.Children.Add(CreateAppearanceRow("AccentLabel", _accentSwatchBtn, true));
+            var accentResetBtn = CreateResetColorButton(() => ResetAppearanceColor("accent"));
+            visStack.Children.Add(CreateAppearanceRow("AccentLabel", WrapColorRowControls(accentResetBtn, _accentSwatchBtn), true));
 
-            // 4. Background Color Swatch Pill
+            // 4. Background Color Swatch Pill + Reset
             _bgSwatchBtn = CreateColorSwatchButton(_config.backgroundColor, (hex) =>
             {
                 _config.backgroundColor = hex;
@@ -2759,9 +2766,10 @@ namespace ClearCoreApp
                 SyncAppearanceControls();
                 ApplyTheme(_config.theme);
             });
-            visStack.Children.Add(CreateAppearanceRow("BackgroundLabel", _bgSwatchBtn, true));
+            var bgResetBtn = CreateResetColorButton(() => ResetAppearanceColor("background"));
+            visStack.Children.Add(CreateAppearanceRow("BackgroundLabel", WrapColorRowControls(bgResetBtn, _bgSwatchBtn), true));
 
-            // 5. Text Color Swatch Pill
+            // 5. Text Color Swatch Pill + Reset
             _textSwatchBtn = CreateColorSwatchButton(_config.textColor, (hex) =>
             {
                 _config.textColor = hex;
@@ -2771,7 +2779,8 @@ namespace ClearCoreApp
                 SyncAppearanceControls();
                 ApplyTheme(_config.theme);
             });
-            visStack.Children.Add(CreateAppearanceRow("TextColorLabel", _textSwatchBtn, true));
+            var textResetBtn = CreateResetColorButton(() => ResetAppearanceColor("text"));
+            visStack.Children.Add(CreateAppearanceRow("TextColorLabel", WrapColorRowControls(textResetBtn, _textSwatchBtn), true));
 
             // 6. Contrast Slider (0..100)
             var contrastPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -2794,14 +2803,26 @@ namespace ClearCoreApp
             contrastPanel.Children.Add(_contrastValBadge);
             visStack.Children.Add(CreateAppearanceRow("ContrastLabel", contrastPanel, true));
 
-            // 7. Glass Theme (BETA) Toggle
-            _glassToggleChk = CreatePillToggleSwitch(_config.glassTheme, (on) =>
+            // 7. Glass Mode ComboBox (no BETA badge)
+            _glassStyleCombo = new ComboBox { Width = 220, FontSize = 13.5 };
+            _glassStyleCombo.Items.Add(I18n.T("GlassOff"));
+            _glassStyleCombo.Items.Add(I18n.T("GlassTransparent"));
+            _glassStyleCombo.Items.Add(I18n.T("GlassFrosted"));
+            _glassStyleCombo.Items.Add(I18n.T("GlassBlurred"));
+            _glassStyleCombo.Items.Add(I18n.T("GlassLiquid"));
+            _glassStyleCombo.Items.Add(I18n.T("GlassLiquid3D"));
+            _glassStyleCombo.SelectedIndex = GlassStyleToIndex(string.IsNullOrEmpty(_config.glassStyle) ? (_config.glassTheme ? "frosted" : "off") : _config.glassStyle);
+            _glassStyleCombo.SelectionChanged += (s, e) =>
             {
-                _config.glassTheme = on;
+                if (_suppressAppearanceEvents) return;
+                string styleKey = IndexToGlassStyle(_glassStyleCombo.SelectedIndex);
+                _config.glassStyle = styleKey;
+                _config.glassTheme = styleKey != "off";
                 BackupEngine.SaveConfig(_config);
                 ApplyTheme(_config.theme);
-            });
-            visStack.Children.Add(CreateAppearanceRowWithBadge("GlassThemeLabel", "BadgeBeta", _glassToggleChk, true));
+            };
+            _comboBoxes.Add(_glassStyleCombo);
+            visStack.Children.Add(CreateAppearanceRow("GlassThemeLabel", _glassStyleCombo, true));
 
             // 8. Animated Origami Constellation Toggle + Color Swatch
             _constellationSwatchBtn = CreateColorSwatchButton(_config.constellationColor ?? "#A78BFA", (hex) =>
@@ -2849,9 +2870,6 @@ namespace ClearCoreApp
             _locTextBlocks.Add(new Tuple<TextBlock, string>(wpTitle, "WallpaperTitle"));
             _sectionHeaderTexts.Add(wpTitle);
             wpTitleRow.Children.Add(wpTitle);
-            var wpNewBadge = CreateAccentTagBadge("BadgeNew");
-            wpNewBadge.Margin = new Thickness(8, 0, 0, 0);
-            wpTitleRow.Children.Add(wpNewBadge);
             DockPanel.SetDock(wpTitleRow, Dock.Left);
             wpHeaderDock.Children.Add(wpTitleRow);
 
@@ -2986,12 +3004,15 @@ namespace ClearCoreApp
             _wpScalingCombo = new ComboBox { Width = 220, FontSize = 13.5 };
             _wpScalingCombo.Items.Add(I18n.T("ScaleFill"));
             _wpScalingCombo.Items.Add(I18n.T("ScaleFit"));
+            _wpScalingCombo.Items.Add(I18n.T("ScaleFitWidth"));
+            _wpScalingCombo.Items.Add(I18n.T("ScaleFitHeight"));
             _wpScalingCombo.Items.Add(I18n.T("ScaleStretch"));
-            _wpScalingCombo.SelectedIndex = _config.wallpaperScaling == "fit" ? 1 : (_config.wallpaperScaling == "stretch" ? 2 : 0);
+            _wpScalingCombo.Items.Add(I18n.T("ScaleOriginal"));
+            _wpScalingCombo.SelectedIndex = ScalingKeyToIndex(_config.wallpaperScaling);
             _wpScalingCombo.SelectionChanged += (s, e) =>
             {
                 if (_suppressAppearanceEvents) return;
-                _config.wallpaperScaling = _wpScalingCombo.SelectedIndex == 1 ? "fit" : (_wpScalingCombo.SelectedIndex == 2 ? "stretch" : "fill");
+                _config.wallpaperScaling = IndexToScalingKey(_wpScalingCombo.SelectedIndex);
                 BackupEngine.SaveConfig(_config);
                 UpdateWallpaperDisplay();
             };
@@ -3154,21 +3175,172 @@ namespace ClearCoreApp
 
             btn.Click += (s, e) =>
             {
-                using (var cd = new System.Windows.Forms.ColorDialog())
+                Color cur = AppearanceHelper.ParseHexColor(btn.Tag as string, Colors.White);
+                Color? picked = ModernColorPickerWindow.PickColor(this, cur, _config);
+                if (picked.HasValue)
                 {
-                    Color cur = AppearanceHelper.ParseHexColor(btn.Tag as string, Colors.White);
-                    cd.Color = System.Drawing.Color.FromArgb(cur.R, cur.G, cur.B);
-                    cd.FullOpen = true;
-                    if (cd.ShowDialog() == System.Windows.Forms.DialogResult.OK)
-                    {
-                        string hex = string.Format("#{0:X2}{1:X2}{2:X2}", cd.Color.R, cd.Color.G, cd.Color.B);
-                        btn.Tag = hex;
-                        tb.Text = hex;
-                        onPicked(hex);
-                    }
+                    Color c = picked.Value;
+                    string hex = string.Format("#{0:X2}{1:X2}{2:X2}", c.R, c.G, c.B);
+                    btn.Tag = hex;
+                    tb.Text = hex;
+                    onPicked(hex);
                 }
             };
             return btn;
+        }
+
+        private ComboBoxItem CreateThemePresetComboItem(string label, string accentHex, string bgHex, bool isCustomSlot)
+        {
+            Color accCol = AppearanceHelper.ParseHexColor(accentHex, Color.FromRgb(129, 140, 248));
+            Color bgCol = AppearanceHelper.ParseHexColor(bgHex, Color.FromRgb(15, 17, 23));
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var badge = new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(11),
+                Background = new SolidColorBrush(bgCol),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(140, accCol.R, accCol.G, accCol.B)),
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 9, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var aaTxt = new TextBlock
+            {
+                Text = "Aa",
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(accCol),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            badge.Child = aaTxt;
+            var nameTxt = new TextBlock
+            {
+                Text = label,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            if (isCustomSlot) _themeCustomNameText = nameTxt;
+            row.Children.Add(badge);
+            row.Children.Add(nameTxt);
+            return new ComboBoxItem { Content = row };
+        }
+
+        private Button CreateResetColorButton(Action onReset)
+        {
+            var tb = new TextBlock
+            {
+                Text = I18n.T("BtnResetColor"),
+                FontSize = 12.5,
+                FontWeight = FontWeights.Medium
+            };
+            _locTextBlocks.Add(new Tuple<TextBlock, string>(tb, "BtnResetColor"));
+            _appearanceMutedTexts.Add(tb);
+
+            var btn = new Button
+            {
+                Content = tb,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(6, 4, 6, 4),
+                Cursor = Cursors.Hand,
+                FocusVisualStyle = null,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var tpl = new ControlTemplate(typeof(Button));
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            tpl.VisualTree = cp;
+            btn.Template = tpl;
+            btn.Click += (s, e) => onReset();
+            return btn;
+        }
+
+        private static StackPanel WrapColorRowControls(Button resetBtn, Button swatchBtn)
+        {
+            var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            resetBtn.Margin = new Thickness(0, 0, 10, 0);
+            sp.Children.Add(resetBtn);
+            sp.Children.Add(swatchBtn);
+            return sp;
+        }
+
+        private void ResetAppearanceColor(string which)
+        {
+            bool isLight = AppearanceHelper.ResolveIsLight(_config);
+            string defAccent = isLight ? "#4F46E5" : "#818CF8";
+            string defBg = isLight ? "#F1F5F9" : "#0F1117";
+            string defText = isLight ? "#0F172A" : "#F1F5F9";
+
+            var presets = AppearanceHelper.GetThemePresets();
+            var matched = presets.Find(p => p.Name.Equals(_config.themePreset ?? "", StringComparison.OrdinalIgnoreCase));
+            if (matched != null)
+            {
+                defAccent = matched.AccentHex;
+                defBg = matched.BackgroundHex;
+                defText = matched.TextHex;
+            }
+
+            if (which == "accent")
+            {
+                _config.accentColor = defAccent;
+                _config.customAccentColor = defAccent;
+            }
+            else if (which == "background")
+            {
+                _config.backgroundColor = defBg;
+                _config.customBackgroundColor = defBg;
+            }
+            else if (which == "text")
+            {
+                _config.textColor = defText;
+                _config.customTextColor = defText;
+            }
+
+            BackupEngine.SaveConfig(_config);
+            SyncAppearanceControls();
+            ApplyTheme(_config.theme);
+        }
+
+        private static int GlassStyleToIndex(string key)
+        {
+            if (key == "transparent") return 1;
+            if (key == "frosted") return 2;
+            if (key == "blurred") return 3;
+            if (key == "liquid") return 4;
+            if (key == "liquid3d") return 5;
+            return 0;
+        }
+
+        private static string IndexToGlassStyle(int idx)
+        {
+            if (idx == 1) return "transparent";
+            if (idx == 2) return "frosted";
+            if (idx == 3) return "blurred";
+            if (idx == 4) return "liquid";
+            if (idx == 5) return "liquid3d";
+            return "off";
+        }
+
+        private static int ScalingKeyToIndex(string key)
+        {
+            if (key == "fit") return 1;
+            if (key == "fit_width") return 2;
+            if (key == "fit_height") return 3;
+            if (key == "stretch") return 4;
+            if (key == "original") return 5;
+            return 0;
+        }
+
+        private static string IndexToScalingKey(int idx)
+        {
+            if (idx == 1) return "fit";
+            if (idx == 2) return "fit_width";
+            if (idx == 3) return "fit_height";
+            if (idx == 4) return "stretch";
+            if (idx == 5) return "original";
+            return "fill";
         }
 
         private CheckBox CreatePillToggleSwitch(bool initialVal, Action<bool> onToggled)
@@ -3415,7 +3587,13 @@ namespace ClearCoreApp
                 UpdateSwatchAppearance(_textSwatchBtn, _config.textColor);
                 if (_contrastSlider != null) _contrastSlider.Value = _config.contrast;
                 if (_contrastValText != null) _contrastValText.Text = _config.contrast.ToString();
-                if (_glassToggleChk != null) _glassToggleChk.IsChecked = _config.glassTheme;
+                if (_glassStyleCombo != null)
+                {
+                    string gs = string.IsNullOrEmpty(_config.glassStyle) ? (_config.glassTheme ? "frosted" : "off") : _config.glassStyle;
+                    _glassStyleCombo.SelectedIndex = GlassStyleToIndex(gs);
+                }
+                if (_wpScalingCombo != null)
+                    _wpScalingCombo.SelectedIndex = ScalingKeyToIndex(_config.wallpaperScaling);
                 if (_animBgToggleChk != null) _animBgToggleChk.IsChecked = _config.enableBackgroundAnimation;
                 UpdateSwatchAppearance(_constellationSwatchBtn, _config.constellationColor ?? "#A78BFA");
                 if (_constellationSwatchBtn != null)
@@ -3480,15 +3658,13 @@ namespace ClearCoreApp
                             if (_wallpaperImage != null) _wallpaperImage.Source = bmp;
                             if (_previewMainImg != null) _previewMainImg.Source = bmp;
                             if (_previewSettingsImg != null) _previewSettingsImg.Source = bmp;
+                            ApplyWallpaperScalingAll();
                         }));
                     });
                 }
             }
 
-            Stretch st = Stretch.UniformToFill;
-            if (_config.wallpaperScaling == "fit") st = Stretch.Uniform;
-            else if (_config.wallpaperScaling == "stretch") st = Stretch.Fill;
-
+            ApplyWallpaperScalingAll();
             bool hasWp = !string.IsNullOrWhiteSpace(_config.wallpaperPath) && File.Exists(_config.wallpaperPath);
             double mainOpacity = hasWp ? (_config.wallpaperOpacity / 100.0) : 0.0;
             double settingsOpacity = hasWp ? (_config.wallpaperSettingsOpacity / 100.0) : 0.0;
@@ -3498,13 +3674,10 @@ namespace ClearCoreApp
                 : mainOpacity;
 
             if (_wallpaperImage != null)
-            {
-                _wallpaperImage.Stretch = st;
                 _wallpaperImage.Opacity = activeOpacity;
-            }
             if (_wallpaperBlurEffect != null) _wallpaperBlurEffect.Radius = _config.wallpaperBlur;
-            if (_previewMainImg != null) { _previewMainImg.Stretch = st; _previewMainImg.Opacity = mainOpacity; }
-            if (_previewSettingsImg != null) { _previewSettingsImg.Stretch = st; _previewSettingsImg.Opacity = _config.wallpaperShowOn == "main" ? 0.0 : settingsOpacity; }
+            if (_previewMainImg != null) _previewMainImg.Opacity = mainOpacity;
+            if (_previewSettingsImg != null) _previewSettingsImg.Opacity = _config.wallpaperShowOn == "main" ? 0.0 : settingsOpacity;
             if (_previewMainBlur != null) _previewMainBlur.Radius = _config.wallpaperBlur * 0.45;
             if (_previewSettingsBlur != null) _previewSettingsBlur.Radius = _config.wallpaperBlur * 0.45;
 
@@ -3530,6 +3703,63 @@ namespace ClearCoreApp
                 _previewMainFade.Visibility = pVis;
                 _previewSettingsFade.Fill = pGrad;
                 _previewSettingsFade.Visibility = pVis;
+            }
+        }
+
+        private void ApplyWallpaperScalingAll()
+        {
+            string mode = _config != null ? (_config.wallpaperScaling ?? "fill") : "fill";
+            double mainW = (_wallpaperLayer != null && _wallpaperLayer.ActualWidth > 1) ? _wallpaperLayer.ActualWidth : ActualWidth;
+            double mainH = (_wallpaperLayer != null && _wallpaperLayer.ActualHeight > 1) ? _wallpaperLayer.ActualHeight : ActualHeight;
+            ApplySingleWallpaperScaling(_wallpaperImage, _wallpaperBitmap, mode, mainW, mainH);
+
+            double pMainW = (_previewMainCard != null && _previewMainCard.ActualWidth > 1) ? _previewMainCard.ActualWidth : 280;
+            double pMainH = (_previewMainCard != null && _previewMainCard.ActualHeight > 1) ? _previewMainCard.ActualHeight : 140;
+            ApplySingleWallpaperScaling(_previewMainImg, _wallpaperBitmap, mode, pMainW, pMainH);
+
+            double pSetW = (_previewSettingsCard != null && _previewSettingsCard.ActualWidth > 1) ? _previewSettingsCard.ActualWidth : 280;
+            double pSetH = (_previewSettingsCard != null && _previewSettingsCard.ActualHeight > 1) ? _previewSettingsCard.ActualHeight : 140;
+            ApplySingleWallpaperScaling(_previewSettingsImg, _wallpaperBitmap, mode, pSetW, pSetH);
+        }
+
+        private static void ApplySingleWallpaperScaling(Image img, System.Windows.Media.Imaging.BitmapSource bmp, string mode, double containerW, double containerH)
+        {
+            if (img == null) return;
+            if (mode == "fit")
+            {
+                img.Stretch = Stretch.Uniform;
+                img.Width = double.NaN;
+                img.Height = double.NaN;
+            }
+            else if (mode == "stretch")
+            {
+                img.Stretch = Stretch.Fill;
+                img.Width = double.NaN;
+                img.Height = double.NaN;
+            }
+            else if (mode == "original")
+            {
+                img.Stretch = Stretch.None;
+                img.Width = double.NaN;
+                img.Height = double.NaN;
+            }
+            else if (mode == "fit_width" && bmp != null && bmp.PixelWidth > 0 && containerW > 1)
+            {
+                img.Stretch = Stretch.Fill;
+                img.Width = containerW;
+                img.Height = containerW * ((double)bmp.PixelHeight / bmp.PixelWidth);
+            }
+            else if (mode == "fit_height" && bmp != null && bmp.PixelHeight > 0 && containerH > 1)
+            {
+                img.Stretch = Stretch.Fill;
+                img.Height = containerH;
+                img.Width = containerH * ((double)bmp.PixelWidth / bmp.PixelHeight);
+            }
+            else
+            {
+                img.Stretch = Stretch.UniformToFill;
+                img.Width = double.NaN;
+                img.Height = double.NaN;
             }
         }
 
@@ -3995,8 +4225,21 @@ namespace ClearCoreApp
                 _settingsRightTitle.Text = I18n.T(_activeSettingsSection == "APPEARANCE" ? "SettingsTabAppearance" : "SettingsTabGeneral");
             if (_settingsRightSubtitle != null)
                 _settingsRightSubtitle.Text = I18n.T(_activeSettingsSection == "APPEARANCE" ? "AppearanceSubtitle" : "GeneralSubtitle");
-            if (_themePresetCombo != null && _themePresetCombo.Items.Count > AppearanceHelper.GetThemePresets().Count)
-                _themePresetCombo.Items[_themePresetCombo.Items.Count - 1] = I18n.T("ThemeCustom");
+            if (_themeCustomNameText != null)
+                _themeCustomNameText.Text = I18n.T("ThemeCustom");
+            if (_glassStyleCombo != null && _glassStyleCombo.Items.Count == 6)
+            {
+                int idx = _glassStyleCombo.SelectedIndex;
+                _suppressAppearanceEvents = true;
+                _glassStyleCombo.Items[0] = I18n.T("GlassOff");
+                _glassStyleCombo.Items[1] = I18n.T("GlassTransparent");
+                _glassStyleCombo.Items[2] = I18n.T("GlassFrosted");
+                _glassStyleCombo.Items[3] = I18n.T("GlassBlurred");
+                _glassStyleCombo.Items[4] = I18n.T("GlassLiquid");
+                _glassStyleCombo.Items[5] = I18n.T("GlassLiquid3D");
+                _glassStyleCombo.SelectedIndex = idx;
+                _suppressAppearanceEvents = false;
+            }
             if (_wpShowOnCombo != null && _wpShowOnCombo.Items.Count == 2)
             {
                 int idx = _wpShowOnCombo.SelectedIndex;
@@ -4018,13 +4261,16 @@ namespace ClearCoreApp
                 _wpEffectCombo.SelectedIndex = idx;
                 _suppressAppearanceEvents = false;
             }
-            if (_wpScalingCombo != null && _wpScalingCombo.Items.Count == 3)
+            if (_wpScalingCombo != null && _wpScalingCombo.Items.Count == 6)
             {
                 int idx = _wpScalingCombo.SelectedIndex;
                 _suppressAppearanceEvents = true;
                 _wpScalingCombo.Items[0] = I18n.T("ScaleFill");
                 _wpScalingCombo.Items[1] = I18n.T("ScaleFit");
-                _wpScalingCombo.Items[2] = I18n.T("ScaleStretch");
+                _wpScalingCombo.Items[2] = I18n.T("ScaleFitWidth");
+                _wpScalingCombo.Items[3] = I18n.T("ScaleFitHeight");
+                _wpScalingCombo.Items[4] = I18n.T("ScaleStretch");
+                _wpScalingCombo.Items[5] = I18n.T("ScaleOriginal");
                 _wpScalingCombo.SelectedIndex = idx;
                 _suppressAppearanceEvents = false;
             }
@@ -5051,13 +5297,13 @@ namespace ClearCoreApp
             RefreshExclusionsList();
             RefreshRedirectsList();
                     RefreshCards();
-                    MessageBox.Show(
+                    ModernAlertDialog.ShowInfo(
+                        this,
+                        I18n.CurrentLanguage == "en" ? "Success" : "Успех",
                         I18n.CurrentLanguage == "en"
                             ? "Backup completed successfully!\nAll files, registry keys and instructions were saved to " + _config.backupFolder
                             : "Резервное копирование успешно завершено!\nВсе файлы, реестры и инструкции сохранены в " + _config.backupFolder,
-                        I18n.CurrentLanguage == "en" ? "Success" : "Успех",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                        _config);
                     if (_statsBox != null) _statsBox.Visibility = Visibility.Collapsed;
                 }));
             };

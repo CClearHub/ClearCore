@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 
 namespace ClearCoreApp
@@ -407,6 +408,661 @@ namespace ClearCoreApp
             };
             card.Child = tb;
             return card;
+        }
+    }
+
+    public class ModernAlertDialog : Window
+    {
+        public bool Confirmed { get; private set; }
+
+        public static void ShowInfo(Window owner, string title, string message, AppConfig config)
+        {
+            var dlg = new ModernAlertDialog(owner, title, message, config, false);
+            dlg.ShowDialog();
+        }
+
+        public static bool ShowConfirm(Window owner, string title, string message, AppConfig config)
+        {
+            var dlg = new ModernAlertDialog(owner, title, message, config, true);
+            dlg.ShowDialog();
+            return dlg.Confirmed;
+        }
+
+        public ModernAlertDialog(Window owner, string title, string message, AppConfig config, bool isConfirm)
+        {
+            if (owner != null) Owner = owner;
+            Title = title;
+            Width = 460;
+            SizeToContent = SizeToContent.Height;
+            ShowInTaskbar = false;
+
+            var pal = WindowHelper.ApplyWindowTheme(this, config);
+            FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI, sans-serif");
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
+
+            var rootGrid = new Grid();
+            rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var card = new Border
+            {
+                Margin = new Thickness(22, 6, 22, 16),
+                Padding = new Thickness(18, 16, 18, 16),
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1),
+                Background = pal.SurfaceBgBrush,
+                BorderBrush = pal.BorderBrush
+            };
+
+            var rowPanel = new DockPanel();
+            var iconBadge = new Border
+            {
+                Width = 38,
+                Height = 38,
+                CornerRadius = new CornerRadius(19),
+                Background = pal.AccentSoftBrush,
+                BorderBrush = pal.AccentBorderBrush,
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 0, 14, 0)
+            };
+            var iconTxt = new TextBlock
+            {
+                Text = isConfirm ? "?" : "✓",
+                FontSize = 17,
+                FontWeight = FontWeights.Bold,
+                Foreground = pal.AccentLightBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            iconBadge.Child = iconTxt;
+            DockPanel.SetDock(iconBadge, Dock.Left);
+            rowPanel.Children.Add(iconBadge);
+
+            var msgText = new TextBlock
+            {
+                Text = message ?? "",
+                FontSize = 14,
+                LineHeight = 21,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = pal.TextBrush
+            };
+            rowPanel.Children.Add(msgText);
+            card.Child = rowPanel;
+
+            Grid.SetRow(card, 0);
+            rootGrid.Children.Add(card);
+
+            var bottomBar = new Border
+            {
+                Padding = new Thickness(22, 14, 22, 16),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                CornerRadius = new CornerRadius(0, 0, 18, 18),
+                Background = pal.SidebarBgBrush,
+                BorderBrush = pal.BorderBrush
+            };
+
+            var btnRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+
+            if (isConfirm)
+            {
+                var cancelBtn = CreateThemedBtn(I18n.T("BtnCancel"), false, pal);
+                cancelBtn.Margin = new Thickness(0, 0, 10, 0);
+                cancelBtn.IsCancel = true;
+                cancelBtn.Click += (s, e) => { Confirmed = false; Close(); };
+                btnRow.Children.Add(cancelBtn);
+            }
+
+            string okText = isConfirm
+                ? (I18n.CurrentLanguage == "en" ? "Yes" : "Да")
+                : (I18n.CurrentLanguage == "en" ? "Got it" : "Понятно");
+            var okBtn = CreateThemedBtn(okText, true, pal);
+            okBtn.IsDefault = true;
+            okBtn.Click += (s, e) => { Confirmed = true; Close(); };
+            btnRow.Children.Add(okBtn);
+
+            bottomBar.Child = btnRow;
+            Grid.SetRow(bottomBar, 1);
+            rootGrid.Children.Add(bottomBar);
+
+            WindowHelper.WrapAsGlassModal(
+                this,
+                rootGrid,
+                title,
+                isConfirm
+                    ? (I18n.CurrentLanguage == "en" ? "Confirmation" : "Подтверждение действия")
+                    : (I18n.CurrentLanguage == "en" ? "Operation status" : "Статус операции"),
+                pal);
+        }
+
+        private static Button CreateThemedBtn(string text, bool isPrimary, WindowHelper.ThemePalette pal)
+        {
+            var btn = new Button
+            {
+                Content = text,
+                Background = isPrimary ? pal.AccentBrush : pal.ControlBgBrush,
+                Foreground = isPrimary ? pal.AccentOnTextBrush : pal.TextBrush,
+                BorderBrush = isPrimary ? pal.AccentBorderBrush : pal.BorderBrush,
+                BorderThickness = new Thickness(1),
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(22, 8, 22, 8),
+                Height = 36,
+                MinWidth = 104,
+                Cursor = Cursors.Hand,
+                FocusVisualStyle = null
+            };
+            var tpl = new ControlTemplate(typeof(Button));
+            var b = new FrameworkElementFactory(typeof(Border));
+            b.Name = "btnB";
+            b.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            b.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            b.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+            b.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            b.AppendChild(cp);
+            tpl.VisualTree = b;
+
+            var hoverTrig = new Trigger { Property = Button.IsMouseOverProperty, Value = true };
+            hoverTrig.Setters.Add(new Setter(Border.BackgroundProperty, isPrimary ? pal.AccentHoverBrush : pal.ControlHoverBgBrush, "btnB"));
+            tpl.Triggers.Add(hoverTrig);
+
+            btn.Template = tpl;
+            return btn;
+        }
+    }
+
+    public class ModernColorPickerWindow : Window
+    {
+        private WindowHelper.ThemePalette _pal;
+        private double _hue; // 0..360
+        private double _sat; // 0..1
+        private double _val; // 0..1
+        private bool _suppressHexEvent;
+        private bool _draggingSv;
+        private bool _draggingHue;
+
+        private const int SvWidth = 316;
+        private const int SvHeight = 166;
+        private Image _svImage;
+        private WriteableBitmap _svBitmap;
+        private Ellipse _svThumb;
+        private Canvas _svOverlay;
+
+        private Border _hueTrack;
+        private Border _hueThumb;
+        private Canvas _hueOverlay;
+
+        private Border _previewSwatch;
+        private TextBox _hexInput;
+        private TextBlock _rgbInfoText;
+
+        public Color SelectedColor { get; private set; }
+        public bool DialogConfirmed { get; private set; }
+
+        public static Color? PickColor(Window owner, Color initial, AppConfig config)
+        {
+            var dlg = new ModernColorPickerWindow(owner, initial, config);
+            dlg.ShowDialog();
+            return dlg.DialogConfirmed ? (Color?)dlg.SelectedColor : null;
+        }
+
+        public ModernColorPickerWindow(Window owner, Color initial, AppConfig config)
+        {
+            if (owner != null) Owner = owner;
+            SelectedColor = initial;
+            RgbToHsv(initial, out _hue, out _sat, out _val);
+
+            Title = I18n.T("ColorPickerTitle");
+            Width = 396;
+            SizeToContent = SizeToContent.Height;
+            ShowInTaskbar = false;
+
+            _pal = WindowHelper.ApplyWindowTheme(this, config);
+            FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI, sans-serif");
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
+
+            var rootGrid = new Grid();
+            rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            rootGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var contentStack = new StackPanel
+            {
+                Margin = new Thickness(22, 4, 22, 16)
+            };
+
+            // 1. 2D Saturation/Value Picker Card
+            var svHost = new Border
+            {
+                Width = SvWidth,
+                Height = SvHeight,
+                CornerRadius = new CornerRadius(12),
+                BorderBrush = _pal.BorderBrush,
+                BorderThickness = new Thickness(1),
+                ClipToBounds = true,
+                Cursor = Cursors.Cross,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            var svGrid = new Grid { Width = SvWidth, Height = SvHeight };
+            _svBitmap = new WriteableBitmap(SvWidth, SvHeight, 96, 96, PixelFormats.Bgra32, null);
+            _svImage = new Image
+            {
+                Source = _svBitmap,
+                Width = SvWidth,
+                Height = SvHeight,
+                Stretch = Stretch.Fill
+            };
+            svGrid.Children.Add(_svImage);
+
+            _svOverlay = new Canvas { Width = SvWidth, Height = SvHeight, Background = Brushes.Transparent };
+            _svThumb = new Ellipse
+            {
+                Width = 14,
+                Height = 14,
+                Stroke = Brushes.White,
+                StrokeThickness = 2.2,
+                Fill = new SolidColorBrush(Color.FromArgb(40, 0, 0, 0)),
+                IsHitTestVisible = false
+            };
+            _svOverlay.Children.Add(_svThumb);
+            svGrid.Children.Add(_svOverlay);
+            svHost.Child = svGrid;
+
+            _svOverlay.MouseLeftButtonDown += (s, e) =>
+            {
+                _draggingSv = true;
+                _svOverlay.CaptureMouse();
+                UpdateSvFromPoint(e.GetPosition(_svOverlay));
+            };
+            _svOverlay.MouseMove += (s, e) =>
+            {
+                if (_draggingSv && e.LeftButton == MouseButtonState.Pressed)
+                    UpdateSvFromPoint(e.GetPosition(_svOverlay));
+            };
+            _svOverlay.MouseLeftButtonUp += (s, e) =>
+            {
+                if (_draggingSv)
+                {
+                    _draggingSv = false;
+                    _svOverlay.ReleaseMouseCapture();
+                }
+            };
+            contentStack.Children.Add(svHost);
+
+            // 2. Hue Spectrum Slider
+            var hueGrid = new Grid
+            {
+                Width = SvWidth,
+                Height = 22,
+                Margin = new Thickness(0, 14, 0, 14),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Cursor = Cursors.Hand
+            };
+            var hueBrush = new LinearGradientBrush { StartPoint = new Point(0, 0.5), EndPoint = new Point(1, 0.5) };
+            hueBrush.GradientStops.Add(new GradientStop(Color.FromRgb(255, 0, 0), 0.00));
+            hueBrush.GradientStops.Add(new GradientStop(Color.FromRgb(255, 255, 0), 0.17));
+            hueBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0, 255, 0), 0.33));
+            hueBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0, 255, 255), 0.50));
+            hueBrush.GradientStops.Add(new GradientStop(Color.FromRgb(0, 0, 255), 0.67));
+            hueBrush.GradientStops.Add(new GradientStop(Color.FromRgb(255, 0, 255), 0.83));
+            hueBrush.GradientStops.Add(new GradientStop(Color.FromRgb(255, 0, 0), 1.00));
+
+            _hueTrack = new Border
+            {
+                Height = 12,
+                CornerRadius = new CornerRadius(6),
+                Background = hueBrush,
+                BorderBrush = _pal.BorderBrush,
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            hueGrid.Children.Add(_hueTrack);
+
+            _hueOverlay = new Canvas { Width = SvWidth, Height = 22, Background = Brushes.Transparent };
+            _hueThumb = new Border
+            {
+                Width = 18,
+                Height = 18,
+                CornerRadius = new CornerRadius(9),
+                Background = Brushes.White,
+                BorderBrush = _pal.WindowBgBrush,
+                BorderThickness = new Thickness(2.5),
+                IsHitTestVisible = false
+            };
+            _hueOverlay.Children.Add(_hueThumb);
+            hueGrid.Children.Add(_hueOverlay);
+
+            _hueOverlay.MouseLeftButtonDown += (s, e) =>
+            {
+                _draggingHue = true;
+                _hueOverlay.CaptureMouse();
+                UpdateHueFromPoint(e.GetPosition(_hueOverlay));
+            };
+            _hueOverlay.MouseMove += (s, e) =>
+            {
+                if (_draggingHue && e.LeftButton == MouseButtonState.Pressed)
+                    UpdateHueFromPoint(e.GetPosition(_hueOverlay));
+            };
+            _hueOverlay.MouseLeftButtonUp += (s, e) =>
+            {
+                if (_draggingHue)
+                {
+                    _draggingHue = false;
+                    _hueOverlay.ReleaseMouseCapture();
+                }
+            };
+            contentStack.Children.Add(hueGrid);
+
+            // 3. HEX Input + Preview Swatch Card
+            var infoCard = new Border
+            {
+                Width = SvWidth,
+                Padding = new Thickness(12, 10, 12, 10),
+                CornerRadius = new CornerRadius(12),
+                Background = _pal.SurfaceBgBrush,
+                BorderBrush = _pal.BorderBrush,
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            var infoDock = new DockPanel();
+
+            _previewSwatch = new Border
+            {
+                Width = 38,
+                Height = 32,
+                CornerRadius = new CornerRadius(8),
+                BorderBrush = _pal.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            DockPanel.SetDock(_previewSwatch, Dock.Left);
+            infoDock.Children.Add(_previewSwatch);
+
+            _rgbInfoText = new TextBlock
+            {
+                FontSize = 11.5,
+                FontFamily = new FontFamily("Consolas, Segoe UI"),
+                Foreground = _pal.MutedTextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 0, 0)
+            };
+            DockPanel.SetDock(_rgbInfoText, Dock.Right);
+            infoDock.Children.Add(_rgbInfoText);
+
+            var hexBorder = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = _pal.ControlBgBrush,
+                BorderBrush = _pal.BorderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 4, 8, 4),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _hexInput = new TextBox
+            {
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Foreground = _pal.TextBrush,
+                CaretBrush = _pal.AccentLightBrush,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                FontFamily = new FontFamily("Consolas, Segoe UI"),
+                MaxLength = 7,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            _hexInput.TextChanged += (s, e) =>
+            {
+                if (_suppressHexEvent) return;
+                string raw = (_hexInput.Text ?? "").Trim();
+                if (!raw.StartsWith("#")) raw = "#" + raw;
+                if (Regex.IsMatch(raw, "^#[0-9A-Fa-f]{6}$"))
+                {
+                    Color parsed = AppearanceHelper.ParseHexColor(raw, SelectedColor);
+                    SelectedColor = parsed;
+                    RgbToHsv(parsed, out _hue, out _sat, out _val);
+                    RenderSvBitmap();
+                    SyncVisuals(false);
+                }
+            };
+            hexBorder.Child = _hexInput;
+            infoDock.Children.Add(hexBorder);
+            infoCard.Child = infoDock;
+            contentStack.Children.Add(infoCard);
+
+            // 4. Quick Curated Swatches (2 rows x 8)
+            string[] quickHex = new string[]
+            {
+                "#818CF8", "#60A5FA", "#38BDF8", "#2DD4BF", "#34D399", "#84CC16", "#FACC15", "#FB923C",
+                "#F43F5E", "#EC4899", "#A855F7", "#F9A8D4", "#FFFFFF", "#94A3B8", "#1E293B", "#0F1117"
+            };
+            var swatchWrap = new WrapPanel
+            {
+                Width = SvWidth,
+                Margin = new Thickness(0, 14, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            foreach (string hx in quickHex)
+            {
+                Color qc = AppearanceHelper.ParseHexColor(hx, Colors.White);
+                var dotBtn = new Button
+                {
+                    Width = 31,
+                    Height = 26,
+                    Margin = new Thickness(4),
+                    Background = new SolidColorBrush(qc),
+                    BorderBrush = _pal.BorderBrush,
+                    BorderThickness = new Thickness(1),
+                    Cursor = Cursors.Hand,
+                    ToolTip = hx,
+                    FocusVisualStyle = null
+                };
+                var dtpl = new ControlTemplate(typeof(Button));
+                var db = new FrameworkElementFactory(typeof(Border));
+                db.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+                db.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+                db.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+                db.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
+                dtpl.VisualTree = db;
+                dotBtn.Template = dtpl;
+                Color captured = qc;
+                dotBtn.Click += (s, e) =>
+                {
+                    SelectedColor = captured;
+                    RgbToHsv(captured, out _hue, out _sat, out _val);
+                    RenderSvBitmap();
+                    SyncVisuals(true);
+                };
+                swatchWrap.Children.Add(dotBtn);
+            }
+            contentStack.Children.Add(swatchWrap);
+
+            Grid.SetRow(contentStack, 0);
+            rootGrid.Children.Add(contentStack);
+
+            // Bottom Action Bar
+            var bottomBar = new Border
+            {
+                Padding = new Thickness(22, 13, 22, 15),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                CornerRadius = new CornerRadius(0, 0, 18, 18),
+                Background = _pal.SidebarBgBrush,
+                BorderBrush = _pal.BorderBrush
+            };
+            var btnRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            var cancelBtn = CreatePickerBtn(I18n.T("BtnCancel"), false);
+            cancelBtn.Margin = new Thickness(0, 0, 10, 0);
+            cancelBtn.IsCancel = true;
+            cancelBtn.Click += (s, e) => { DialogConfirmed = false; Close(); };
+            btnRow.Children.Add(cancelBtn);
+
+            var applyBtn = CreatePickerBtn(I18n.T("BtnApplyColor"), true);
+            applyBtn.IsDefault = true;
+            applyBtn.Click += (s, e) => { DialogConfirmed = true; Close(); };
+            btnRow.Children.Add(applyBtn);
+
+            bottomBar.Child = btnRow;
+            Grid.SetRow(bottomBar, 1);
+            rootGrid.Children.Add(bottomBar);
+
+            RenderSvBitmap();
+            SyncVisuals(true);
+
+            WindowHelper.WrapAsGlassModal(
+                this,
+                rootGrid,
+                I18n.T("ColorPickerTitle"),
+                I18n.T("ColorPickerSubtitle"),
+                _pal);
+        }
+
+        private Button CreatePickerBtn(string text, bool isPrimary)
+        {
+            var btn = new Button
+            {
+                Content = text,
+                Background = isPrimary ? _pal.AccentBrush : _pal.ControlBgBrush,
+                Foreground = isPrimary ? _pal.AccentOnTextBrush : _pal.TextBrush,
+                BorderBrush = isPrimary ? _pal.AccentBorderBrush : _pal.BorderBrush,
+                BorderThickness = new Thickness(1),
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(20, 8, 20, 8),
+                Height = 36,
+                MinWidth = 104,
+                Cursor = Cursors.Hand,
+                FocusVisualStyle = null
+            };
+            var tpl = new ControlTemplate(typeof(Button));
+            var b = new FrameworkElementFactory(typeof(Border));
+            b.Name = "pBtn";
+            b.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            b.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            b.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+            b.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            b.AppendChild(cp);
+            tpl.VisualTree = b;
+
+            var ht = new Trigger { Property = Button.IsMouseOverProperty, Value = true };
+            ht.Setters.Add(new Setter(Border.BackgroundProperty, isPrimary ? _pal.AccentHoverBrush : _pal.ControlHoverBgBrush, "pBtn"));
+            tpl.Triggers.Add(ht);
+            btn.Template = tpl;
+            return btn;
+        }
+
+        private void UpdateSvFromPoint(Point pt)
+        {
+            double x = Math.Max(0, Math.Min(SvWidth, pt.X));
+            double y = Math.Max(0, Math.Min(SvHeight, pt.Y));
+            _sat = x / SvWidth;
+            _val = 1.0 - (y / SvHeight);
+            SelectedColor = HsvToRgb(_hue, _sat, _val);
+            SyncVisuals(true);
+        }
+
+        private void UpdateHueFromPoint(Point pt)
+        {
+            double x = Math.Max(0, Math.Min(SvWidth, pt.X));
+            _hue = (x / SvWidth) * 360.0;
+            if (_hue >= 360.0) _hue = 359.9;
+            SelectedColor = HsvToRgb(_hue, _sat, _val);
+            RenderSvBitmap();
+            SyncVisuals(true);
+        }
+
+        private void SyncVisuals(bool updateHexBox)
+        {
+            if (_svThumb != null)
+            {
+                Canvas.SetLeft(_svThumb, _sat * SvWidth - 7);
+                Canvas.SetTop(_svThumb, (1.0 - _val) * SvHeight - 7);
+            }
+            if (_hueThumb != null)
+            {
+                double hx = (_hue / 360.0) * (SvWidth - 18);
+                Canvas.SetLeft(_hueThumb, Math.Max(0, Math.Min(SvWidth - 18, hx)));
+                Canvas.SetTop(_hueThumb, 2);
+            }
+            if (_previewSwatch != null)
+                _previewSwatch.Background = new SolidColorBrush(SelectedColor);
+            if (_rgbInfoText != null)
+                _rgbInfoText.Text = string.Format("{0},{1},{2}", SelectedColor.R, SelectedColor.G, SelectedColor.B);
+            if (updateHexBox && _hexInput != null)
+            {
+                _suppressHexEvent = true;
+                _hexInput.Text = string.Format("#{0:X2}{1:X2}{2:X2}", SelectedColor.R, SelectedColor.G, SelectedColor.B);
+                _suppressHexEvent = false;
+            }
+        }
+
+        private void RenderSvBitmap()
+        {
+            if (_svBitmap == null) return;
+            byte[] pixels = new byte[SvWidth * SvHeight * 4];
+            Color hueCol = HsvToRgb(_hue, 1.0, 1.0);
+            for (int y = 0; y < SvHeight; y++)
+            {
+                double v = 1.0 - (double)y / (SvHeight - 1);
+                for (int x = 0; x < SvWidth; x++)
+                {
+                    double s = (double)x / (SvWidth - 1);
+                    double rTop = 255.0 * (1.0 - s) + hueCol.R * s;
+                    double gTop = 255.0 * (1.0 - s) + hueCol.G * s;
+                    double bTop = 255.0 * (1.0 - s) + hueCol.B * s;
+                    int idx = (y * SvWidth + x) * 4;
+                    pixels[idx + 0] = (byte)Math.Round(bTop * v);
+                    pixels[idx + 1] = (byte)Math.Round(gTop * v);
+                    pixels[idx + 2] = (byte)Math.Round(rTop * v);
+                    pixels[idx + 3] = 255;
+                }
+            }
+            _svBitmap.WritePixels(new Int32Rect(0, 0, SvWidth, SvHeight), pixels, SvWidth * 4, 0);
+        }
+
+        private static Color HsvToRgb(double h, double s, double v)
+        {
+            double c = v * s;
+            double x = c * (1.0 - Math.Abs(((h / 60.0) % 2.0) - 1.0));
+            double m = v - c;
+            double r1 = 0, g1 = 0, b1 = 0;
+            if (h < 60) { r1 = c; g1 = x; }
+            else if (h < 120) { r1 = x; g1 = c; }
+            else if (h < 180) { g1 = c; b1 = x; }
+            else if (h < 240) { g1 = x; b1 = c; }
+            else if (h < 300) { r1 = x; b1 = c; }
+            else { r1 = c; b1 = x; }
+            return Color.FromRgb(
+                (byte)Math.Max(0, Math.Min(255, Math.Round((r1 + m) * 255.0))),
+                (byte)Math.Max(0, Math.Min(255, Math.Round((g1 + m) * 255.0))),
+                (byte)Math.Max(0, Math.Min(255, Math.Round((b1 + m) * 255.0))));
+        }
+
+        private static void RgbToHsv(Color col, out double h, out double s, out double v)
+        {
+            double r = col.R / 255.0, g = col.G / 255.0, b = col.B / 255.0;
+            double max = Math.Max(r, Math.Max(g, b));
+            double min = Math.Min(r, Math.Min(g, b));
+            double delta = max - min;
+            v = max;
+            s = max <= 0.0001 ? 0.0 : delta / max;
+            if (delta <= 0.0001) h = 0.0;
+            else if (max == r) h = 60.0 * (((g - b) / delta) % 6.0);
+            else if (max == g) h = 60.0 * (((b - r) / delta) + 2.0);
+            else h = 60.0 * (((r - g) / delta) + 4.0);
+            if (h < 0) h += 360.0;
         }
     }
 }
