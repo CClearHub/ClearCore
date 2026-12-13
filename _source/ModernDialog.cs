@@ -25,6 +25,8 @@ namespace ClearCoreApp
         public ModernInfoDialog(Window owner, string title, string rawContent, AppConfig config)
         {
             _config = config;
+            if (owner != null) Owner = owner;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
             Title = title;
             Width = 640;
@@ -431,6 +433,7 @@ namespace ClearCoreApp
         public ModernAlertDialog(Window owner, string title, string message, AppConfig config, bool isConfirm)
         {
             if (owner != null) Owner = owner;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
             Title = title;
             Width = 460;
             SizeToContent = SizeToContent.Height;
@@ -617,6 +620,7 @@ namespace ClearCoreApp
         public ModernColorPickerWindow(Window owner, Color initial, AppConfig config)
         {
             if (owner != null) Owner = owner;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
             SelectedColor = initial;
             RgbToHsv(initial, out _hue, out _sat, out _val);
 

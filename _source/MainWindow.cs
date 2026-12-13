@@ -990,6 +990,7 @@ namespace ClearCoreApp
                     Width = 450,
                     SizeToContent = SizeToContent.Height,
                     Owner = this,
+                    WindowStartupLocation = WindowStartupLocation.CenterOwner,
                     ShowInTaskbar = false,
                     FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, sans-serif")
                 };

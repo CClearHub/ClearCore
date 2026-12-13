@@ -479,6 +479,12 @@ namespace ClearCoreApp
 
         public static System.Windows.Controls.Border WrapAsGlassModal(Window win, UIElement bodyContent, string title, string subtitle, ThemePalette pal, Action onClose = null)
         {
+            if (win.Owner == null && Application.Current != null && Application.Current.MainWindow != null &&
+                Application.Current.MainWindow != win && Application.Current.MainWindow.IsLoaded)
+            {
+                win.Owner = Application.Current.MainWindow;
+            }
+            win.WindowStartupLocation = win.Owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
             win.WindowStyle = WindowStyle.None;
             win.AllowsTransparency = true;
             win.Background = System.Windows.Media.Brushes.Transparent;
@@ -592,7 +598,65 @@ namespace ClearCoreApp
                 }
             };
             win.Content = card;
+            win.Loaded += (s, e) => CenterInsideOwner(win);
+            bool renderedOnce = false;
+            win.ContentRendered += (s, e) =>
+            {
+                if (renderedOnce) return;
+                renderedOnce = true;
+                CenterInsideOwner(win);
+            };
             return card;
+        }
+
+        private static void CenterInsideOwner(Window win)
+        {
+            if (win == null) return;
+            var owner = win.Owner;
+            if (owner == null || !owner.IsLoaded || !owner.IsVisible) return;
+            try
+            {
+                double ownerW = owner.ActualWidth > 0 ? owner.ActualWidth : owner.Width;
+                double ownerH = owner.ActualHeight > 0 ? owner.ActualHeight : owner.Height;
+                double ownerLeft = owner.Left;
+                double ownerTop = owner.Top;
+
+                try
+                {
+                    var topLeftPx = owner.PointToScreen(new System.Windows.Point(0, 0));
+                    var src = PresentationSource.FromVisual(owner);
+                    if (src != null && src.CompositionTarget != null)
+                    {
+                        var dipPt = src.CompositionTarget.TransformFromDevice.Transform(topLeftPx);
+                        ownerLeft = dipPt.X;
+                        ownerTop = dipPt.Y;
+                    }
+                    else
+                    {
+                        ownerLeft = topLeftPx.X;
+                        ownerTop = topLeftPx.Y;
+                    }
+                }
+                catch { }
+
+                double dlgW = win.ActualWidth > 0 ? win.ActualWidth : win.Width;
+                double dlgH = win.ActualHeight > 0 ? win.ActualHeight : win.Height;
+                if (double.IsNaN(dlgW) || dlgW <= 0 || double.IsNaN(dlgH) || dlgH <= 0) return;
+
+                double targetLeft = ownerLeft + (ownerW - dlgW) / 2.0;
+                double targetTop = ownerTop + (ownerH - dlgH) / 2.0;
+
+                double maxLeft = ownerLeft + Math.Max(0.0, ownerW - dlgW);
+                double maxTop = ownerTop + Math.Max(0.0, ownerH - dlgH);
+                if (targetLeft < ownerLeft) targetLeft = ownerLeft;
+                if (targetLeft > maxLeft) targetLeft = maxLeft;
+                if (targetTop < ownerTop) targetTop = ownerTop;
+                if (targetTop > maxTop) targetTop = maxTop;
+
+                win.Left = targetLeft;
+                win.Top = targetTop;
+            }
+            catch { }
         }
 
         public static void RoundButton(System.Windows.Controls.Button btn, double radius = 16)
