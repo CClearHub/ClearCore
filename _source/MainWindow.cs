@@ -5898,11 +5898,26 @@ namespace ClearCoreApp
                     }
                 }
 
+                var runningBrowsers = BrowserEngine.GetRunningBrowsersForItems(selectedItems);
+                if (runningBrowsers.Count > 0)
+                {
+                    bool proceed = ModernAlertDialog.ShowConfirm(
+                        this,
+                        I18n.T("BrowserRunningRestoreTitle"),
+                        string.Format(I18n.T("BrowserRunningRestoreMsg"), string.Join(", ", runningBrowsers)),
+                        _config);
+                    if (!proceed) return;
+                }
+
                 btnRestore.IsEnabled = false;
                 btnRestore.Content = I18n.CurrentLanguage == "en" ? "Restoring..." : "Восстановление...";
 
                 BackupEngine.PerformRestore(_config, selectedIds);
-                MessageBox.Show(I18n.CurrentLanguage == "en" ? "Restore completed successfully!" : "Восстановление успешно завершено!", I18n.CurrentLanguage == "en" ? "Success" : "Успех", MessageBoxButton.OK, MessageBoxImage.Information);
+                ModernAlertDialog.ShowInfo(
+                    this,
+                    I18n.CurrentLanguage == "en" ? "Success" : "Успех",
+                    I18n.CurrentLanguage == "en" ? "Restore completed successfully!" : "Восстановление успешно завершено!",
+                    _config);
                 Close();
             };
             bottomBar.Children.Add(btnRestore);

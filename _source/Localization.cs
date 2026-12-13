@@ -187,6 +187,8 @@ namespace ClearCoreApp
                     { "CardChkDesc", "Включить или отключить создание резервной копии для этого элемента." },
                     { "RestoreItemChkDesc", "Отметьте этот элемент, чтобы восстановить его файлы и настройки из резервной копии." },
                     { "ScannerGameChkDesc", "Отметьте, чтобы добавить найденную игру в список для резервного копирования." },
+                    { "BrowserRunningRestoreTitle", "Закройте браузер перед восстановлением" },
+                    { "BrowserRunningRestoreMsg", "Сейчас запущен браузер: {0}.\n\nЧтобы файлы профиля, настройки и закладки не были заблокированы и корректно восстановились, закройте браузер перед продолжением.\n\nПродолжить восстановление сейчас?" },
 
                     { "RetentionFullDesc", "Количество полных архивных слепков, которые программа хранит на диске. При создании архива сверх лимита самый старый архив автоматически удаляется, экономя место." },
                     { "RetentionDiffDesc", "Дифференциальная копия — это легкий мини-архив, куда сохраняются только те файлы, которые изменились со времени последнего полного бэкапа.\n• 0 (по умолчанию): отключено, каждый раз создается надежный полный архив.\n• 1–10: количество быстрых промежуточных архивов между полными копиями." },
@@ -430,6 +432,8 @@ namespace ClearCoreApp
                     { "CardChkDesc", "Enable or disable backup for this item." },
                     { "RestoreItemChkDesc", "Select this item to restore its files and configurations from backup." },
                     { "ScannerGameChkDesc", "Select to add this detected game to your active backup list." },
+                    { "BrowserRunningRestoreTitle", "Close Browser Before Restore" },
+                    { "BrowserRunningRestoreMsg", "The following browser is currently running: {0}.\n\nPlease close it completely so profile files, settings, and bookmarks are not locked during restore.\n\nContinue restoring now?" },
 
                     { "RetentionFullDesc", "Number of full ZIP archives kept on disk. When creating an archive exceeding the limit, the oldest archive is automatically deleted to save space." },
                     { "RetentionDiffDesc", "Differential backup is a lightweight archive storing only files changed since the last full backup.\n• 0 (default): disabled, always creates a reliable full archive.\n• 1–10: number of fast intermediate differential copies between full archives." },
