@@ -2960,6 +2960,654 @@ namespace ClearCoreApp
             return finalCollapsed.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
+        private class ObsAssetEntry
+        {
+            public string originalPath;
+            public string portablePath;
+            public string relBackupPath;
+            public bool isDir;
+        }
+
+        private static readonly HashSet<string> ObsBuiltinPluginNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "obs-browser", "obs-websocket", "rtmp-services", "text-freetype2", "win-capture",
+            "obs-ffmpeg", "obs-outputs", "obs-transitions", "obs-x264", "obs-qsv11",
+            "obs-nvenc", "obs-text", "image-source", "win-dshow", "win-wasapi",
+            "win-mf", "coreaudio-encoder", "vlc-video", "frontend-tools", "decklink",
+            "obs-vst", "obs-filters", "obs-libfdk", "aja", "nv-filters",
+            "obs-qsv11.dll", "obs-nvenc.dll", "obs-ffmpeg.dll", "obs-browser.dll",
+            "obs-websocket.dll", "rtmp-services.dll", "text-freetype2.dll", "win-capture.dll",
+            "obs-outputs.dll", "obs-transitions.dll", "obs-x264.dll", "obs-text.dll",
+            "image-source.dll", "win-dshow.dll", "win-wasapi.dll", "win-mf.dll",
+            "coreaudio-encoder.dll", "vlc-video.dll", "frontend-tools.dll", "decklink.dll",
+            "decklink-captions.dll", "decklink-output-ui.dll", "obs-vst.dll", "obs-filters.dll",
+            "obs-libfdk.dll", "aja-output-ui.dll", "aja.dll", "nv-filters.dll", "obs-webrtc.dll"
+        };
+
+        private static string GetObsInstallDirFromRegistry()
+        {
+            string[] regSubKeys = new string[] { @"SOFTWARE\OBS Studio", @"SOFTWARE\WOW6432Node\OBS Studio" };
+            foreach (var sub in regSubKeys)
+            {
+                try
+                {
+                    using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(sub))
+                    {
+                        if (key != null)
+                        {
+                            string val = key.GetValue("") as string;
+                            if (!string.IsNullOrEmpty(val) && Directory.Exists(val))
+                            {
+                                return val;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        private static List<string> GetObsConfigDirs(IEnumerable<string> rawPaths)
+        {
+            var dirs = new List<string>();
+            if (rawPaths == null) return dirs;
+
+            foreach (var rawPath in rawPaths)
+            {
+                if (string.IsNullOrWhiteSpace(rawPath)) continue;
+                try
+                {
+                    string expanded = Environment.ExpandEnvironmentVariables(rawPath).TrimEnd('\\', '/');
+                    if (!Directory.Exists(expanded)) continue;
+
+                    string name = Path.GetFileName(expanded);
+                    bool isObsDir = string.Equals(name, "obs-studio", StringComparison.OrdinalIgnoreCase)
+                        || Directory.Exists(Path.Combine(expanded, "basic", "scenes"))
+                        || File.Exists(Path.Combine(expanded, "global.ini"));
+
+                    if (isObsDir && !dirs.Any(d => d.Equals(expanded, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        dirs.Add(expanded);
+                    }
+                }
+                catch { }
+            }
+            return dirs;
+        }
+
+        private static string ComputeObsRelBackupPath(string normalizedFullPath)
+        {
+            if (string.IsNullOrEmpty(normalizedFullPath)) return "";
+            if (normalizedFullPath.StartsWith(@"\\"))
+            {
+                return Path.Combine("UNC", normalizedFullPath.Substring(2).TrimStart('\\'));
+            }
+            if (normalizedFullPath.Length >= 3 && char.IsLetter(normalizedFullPath[0]) && normalizedFullPath[1] == ':' && normalizedFullPath[2] == '\\')
+            {
+                string drive = char.ToUpperInvariant(normalizedFullPath[0]).ToString();
+                string rest = normalizedFullPath.Substring(3).TrimStart('\\');
+                return string.IsNullOrEmpty(rest) ? drive : Path.Combine(drive, rest);
+            }
+            return SanitizeFileName(normalizedFullPath);
+        }
+
+        private static bool IsSubPathOrEqual(string candidatePath, string parentDirNorm)
+        {
+            if (string.IsNullOrEmpty(candidatePath) || string.IsNullOrEmpty(parentDirNorm)) return false;
+            string p = parentDirNorm.TrimEnd('\\');
+            return candidatePath.Equals(p, StringComparison.OrdinalIgnoreCase)
+                || candidatePath.StartsWith(p + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void WalkObsJsonForAssets(
+            object node,
+            string parentKey,
+            bool inSlideshowList,
+            string obsConfigDirNorm,
+            string obsInstallDirNorm,
+            string winDirNorm,
+            Dictionary<string, ObsAssetEntry> collected)
+        {
+            if (node == null) return;
+
+            string strVal = node as string;
+            if (strVal != null)
+            {
+                string raw = strVal.Trim().Trim('"');
+                if (string.IsNullOrEmpty(raw)) return;
+
+                string lower = raw.ToLowerInvariant();
+                if (lower.StartsWith("http://") || lower.StartsWith("https://") ||
+                    lower.StartsWith("rtmp://") || lower.StartsWith("rtmps://") ||
+                    lower.StartsWith("udp://") || lower.StartsWith("tcp://") ||
+                    lower.StartsWith("srt://") || lower.StartsWith("rist://"))
+                {
+                    return;
+                }
+
+                if (lower.StartsWith("file:///"))
+                {
+                    raw = raw.Substring(8);
+                }
+
+                string norm = raw.Replace('/', '\\');
+                if (norm.Length < 3 || !char.IsLetter(norm[0]) || norm[1] != ':' || norm[2] != '\\')
+                {
+                    return;
+                }
+
+                try { norm = Path.GetFullPath(norm); } catch { }
+
+                if (IsSubPathOrEqual(norm, obsConfigDirNorm) ||
+                    IsSubPathOrEqual(norm, obsInstallDirNorm) ||
+                    IsSubPathOrEqual(norm, winDirNorm))
+                {
+                    return;
+                }
+
+                if (collected.ContainsKey(norm)) return;
+
+                try
+                {
+                    if (File.Exists(norm))
+                    {
+                        collected[norm] = new ObsAssetEntry
+                        {
+                            originalPath = norm,
+                            portablePath = ConvertToPortablePath(norm),
+                            relBackupPath = ComputeObsRelBackupPath(norm),
+                            isDir = false
+                        };
+                    }
+                    else if (Directory.Exists(norm) &&
+                             (inSlideshowList ||
+                              string.Equals(parentKey, "files", StringComparison.OrdinalIgnoreCase) ||
+                              string.Equals(parentKey, "playlist", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        collected[norm] = new ObsAssetEntry
+                        {
+                            originalPath = norm,
+                            portablePath = ConvertToPortablePath(norm),
+                            relBackupPath = ComputeObsRelBackupPath(norm),
+                            isDir = true
+                        };
+                    }
+                }
+                catch { }
+                return;
+            }
+
+            var dict = node as IDictionary<string, object>;
+            if (dict != null)
+            {
+                foreach (var kvp in dict)
+                {
+                    bool childSlideshow = inSlideshowList ||
+                        string.Equals(kvp.Key, "files", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(kvp.Key, "playlist", StringComparison.OrdinalIgnoreCase);
+                    WalkObsJsonForAssets(kvp.Value, kvp.Key, childSlideshow, obsConfigDirNorm, obsInstallDirNorm, winDirNorm, collected);
+                }
+                return;
+            }
+
+            var list = node as System.Collections.IEnumerable;
+            if (list != null)
+            {
+                foreach (var elem in list)
+                {
+                    WalkObsJsonForAssets(elem, parentKey, inSlideshowList, obsConfigDirNorm, obsInstallDirNorm, winDirNorm, collected);
+                }
+            }
+        }
+
+        private static List<ObsAssetEntry> CollectObsReferencedAssets(string obsConfigDir, string obsInstallDir = null)
+        {
+            var collected = new Dictionary<string, ObsAssetEntry>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(obsConfigDir) || !Directory.Exists(obsConfigDir))
+                return new List<ObsAssetEntry>();
+
+            if (string.IsNullOrEmpty(obsInstallDir))
+                obsInstallDir = GetObsInstallDirFromRegistry();
+
+            string obsConfigNorm = obsConfigDir;
+            try { obsConfigNorm = Path.GetFullPath(obsConfigDir).TrimEnd('\\'); } catch { }
+            string obsInstallNorm = "";
+            if (!string.IsNullOrEmpty(obsInstallDir))
+            {
+                try { obsInstallNorm = Path.GetFullPath(obsInstallDir).TrimEnd('\\'); } catch { obsInstallNorm = obsInstallDir.TrimEnd('\\'); }
+            }
+            string winDirNorm = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            try { if (!string.IsNullOrEmpty(winDirNorm)) winDirNorm = Path.GetFullPath(winDirNorm).TrimEnd('\\'); } catch { }
+
+            var jsonFiles = new List<string>();
+            try
+            {
+                string scenesDir = Path.Combine(obsConfigDir, "basic", "scenes");
+                if (Directory.Exists(scenesDir))
+                    jsonFiles.AddRange(Directory.GetFiles(scenesDir, "*.json", SearchOption.TopDirectoryOnly));
+            }
+            catch { }
+            try
+            {
+                string pluginCfgDir = Path.Combine(obsConfigDir, "plugin_config");
+                if (Directory.Exists(pluginCfgDir))
+                    jsonFiles.AddRange(Directory.GetFiles(pluginCfgDir, "*.json", SearchOption.AllDirectories));
+            }
+            catch { }
+
+            var js = new JavaScriptSerializer();
+            js.MaxJsonLength = int.MaxValue;
+
+            foreach (var jf in jsonFiles)
+            {
+                try
+                {
+                    string jsonText = File.ReadAllText(jf, Encoding.UTF8);
+                    if (string.IsNullOrWhiteSpace(jsonText)) continue;
+                    object root = js.DeserializeObject(jsonText);
+                    WalkObsJsonForAssets(root, "", false, obsConfigNorm, obsInstallNorm, winDirNorm, collected);
+                }
+                catch { }
+            }
+
+            return collected.Values.OrderBy(a => a.originalPath, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static List<string> CollectObsThirdPartyPlugins(string obsConfigDir)
+        {
+            var plugins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                string progDataPlugins = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "obs-studio", "plugins");
+                if (Directory.Exists(progDataPlugins))
+                {
+                    foreach (var dir in Directory.GetDirectories(progDataPlugins))
+                    {
+                        string name = Path.GetFileName(dir);
+                        if (!string.IsNullOrEmpty(name) && !ObsBuiltinPluginNames.Contains(name))
+                            plugins.Add(name);
+                    }
+                }
+            }
+            catch { }
+
+            if (!string.IsNullOrEmpty(obsConfigDir))
+            {
+                try
+                {
+                    string pluginCfgDir = Path.Combine(obsConfigDir, "plugin_config");
+                    if (Directory.Exists(pluginCfgDir))
+                    {
+                        foreach (var dir in Directory.GetDirectories(pluginCfgDir))
+                        {
+                            string name = Path.GetFileName(dir);
+                            if (!string.IsNullOrEmpty(name) && !ObsBuiltinPluginNames.Contains(name))
+                                plugins.Add(name);
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            try
+            {
+                string installDir = GetObsInstallDirFromRegistry();
+                if (!string.IsNullOrEmpty(installDir))
+                {
+                    string binPlugins = Path.Combine(installDir, "obs-plugins", "64bit");
+                    if (Directory.Exists(binPlugins))
+                    {
+                        foreach (var dll in Directory.GetFiles(binPlugins, "*.dll"))
+                        {
+                            string fn = Path.GetFileName(dll);
+                            if (!string.IsNullOrEmpty(fn) && !ObsBuiltinPluginNames.Contains(fn))
+                                plugins.Add(Path.GetFileNameWithoutExtension(dll));
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return plugins.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static void BackupObsAssets(BackupItem item, string targetDir, AppConfig cfg, ref int filesCopied, ref long itemBytes)
+        {
+            var obsConfigDirs = GetObsConfigDirs(item != null ? item.paths : null);
+            if (obsConfigDirs.Count == 0) return;
+
+            var allAssets = new Dictionary<string, ObsAssetEntry>(StringComparer.OrdinalIgnoreCase);
+            var allPlugins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var obsDir in obsConfigDirs)
+            {
+                foreach (var asset in CollectObsReferencedAssets(obsDir))
+                {
+                    if (!allAssets.ContainsKey(asset.originalPath))
+                        allAssets[asset.originalPath] = asset;
+                }
+                foreach (var pl in CollectObsThirdPartyPlugins(obsDir))
+                {
+                    allPlugins.Add(pl);
+                }
+            }
+
+            string assetsRoot = Path.Combine(targetDir, "_obs_assets");
+            var savedAssets = new List<Dictionary<string, object>>();
+
+            foreach (var asset in allAssets.Values)
+            {
+                if (cfg != null && IsPathExcluded(asset.originalPath, cfg))
+                {
+                    Log(string.Format("[OBS][Исключение] Пропущен медиафайл: {0}", asset.originalPath));
+                    continue;
+                }
+
+                string destPath = Path.Combine(assetsRoot, asset.relBackupPath);
+                try
+                {
+                    if (asset.isDir)
+                    {
+                        if (Directory.Exists(asset.originalPath))
+                        {
+                            long dirBytes = CopyDirectorySmart(asset.originalPath, destPath, ref filesCopied, cfg);
+                            itemBytes += dirBytes;
+                            savedAssets.Add(new Dictionary<string, object>
+                            {
+                                { "originalPath", asset.originalPath },
+                                { "portablePath", asset.portablePath },
+                                { "relBackupPath", asset.relBackupPath },
+                                { "isDir", true }
+                            });
+                        }
+                    }
+                    else
+                    {
+                        if (File.Exists(asset.originalPath))
+                        {
+                            var fi = new FileInfo(asset.originalPath);
+                            bool needCopy = true;
+                            if (File.Exists(destPath))
+                            {
+                                var destFi = new FileInfo(destPath);
+                                if (destFi.Length == fi.Length && destFi.LastWriteTimeUtc >= fi.LastWriteTimeUtc)
+                                    needCopy = false;
+                            }
+                            if (needCopy)
+                            {
+                                if (CopyFileWithRetry(asset.originalPath, destPath))
+                                    filesCopied++;
+                            }
+                            itemBytes += fi.Length;
+                            savedAssets.Add(new Dictionary<string, object>
+                            {
+                                { "originalPath", asset.originalPath },
+                                { "portablePath", asset.portablePath },
+                                { "relBackupPath", asset.relBackupPath },
+                                { "isDir", false }
+                            });
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log(string.Format("[OBS] Ошибка копирования ресурса {0}: {1}", asset.originalPath, ex.Message));
+                }
+            }
+
+            var pluginList = allPlugins.OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+
+            try
+            {
+                var mapData = new Dictionary<string, object>();
+                mapData["sourceUserProfile"] = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                mapData["assets"] = savedAssets;
+                mapData["thirdPartyPlugins"] = pluginList;
+                var js = new JavaScriptSerializer();
+                js.MaxJsonLength = int.MaxValue;
+                File.WriteAllText(Path.Combine(targetDir, "_obs_assets_map.json"), js.Serialize(mapData), Encoding.UTF8);
+            }
+            catch (Exception ex)
+            {
+                Log("[OBS] Ошибка записи _obs_assets_map.json: " + ex.Message);
+            }
+
+            if (pluginList.Count > 0)
+            {
+                try
+                {
+                    bool isEn = I18n.CurrentLanguage == "en";
+                    var sb = new StringBuilder();
+                    sb.AppendLine(isEn ? "OBS Studio — Detected Third-Party Plugins" : "OBS Studio — Обнаруженные сторонние плагины");
+                    sb.AppendLine("============================================================");
+                    sb.AppendLine(isEn
+                        ? "After reinstalling Windows and OBS Studio, reinstall these plugins so your scenes and sources work properly:"
+                        : "После переустановки Windows и OBS Studio установите заново следующие плагины, чтобы все сцены и источники работали корректно:");
+                    sb.AppendLine();
+                    foreach (var pl in pluginList)
+                    {
+                        sb.AppendLine("  - " + pl);
+                    }
+                    File.WriteAllText(Path.Combine(targetDir, "OBS_PLUGINS.txt"), sb.ToString(), Encoding.UTF8);
+                }
+                catch { }
+            }
+
+            Log(string.Format("[OBS] Сохранено внешних медиафайлов/ресурсов: {0}, сторонних плагинов: {1}", savedAssets.Count, pluginList.Count));
+        }
+
+        private static string ResolveRestoreTargetPath(string targetPath, AppConfig cfg, string itemName, out bool shouldSkip)
+        {
+            shouldSkip = false;
+            if (string.IsNullOrEmpty(targetPath))
+            {
+                shouldSkip = true;
+                return targetPath;
+            }
+
+            if (cfg != null && cfg.redirects != null && cfg.redirects.Count > 0)
+            {
+                string normTarget = targetPath.Replace('/', '\\');
+                foreach (var rule in cfg.redirects)
+                {
+                    if (string.IsNullOrWhiteSpace(rule.source) || string.IsNullOrWhiteSpace(rule.target)) continue;
+                    string srcNorm = Environment.ExpandEnvironmentVariables(rule.source).Replace('/', '\\').TrimEnd('\\');
+                    string dstNorm = Environment.ExpandEnvironmentVariables(rule.target).Replace('/', '\\').TrimEnd('\\');
+
+                    if (cfg.reverseRedirectsOnRestore)
+                    {
+                        if (normTarget.StartsWith(dstNorm, StringComparison.OrdinalIgnoreCase))
+                        {
+                            string rem = normTarget.Substring(dstNorm.Length);
+                            targetPath = srcNorm + rem;
+                            Log(string.Format("[Обратное перенаправление] {0} -> {1}", normTarget, targetPath));
+                            break;
+                        }
+                    }
+                    else
+                    {
+                        if (normTarget.StartsWith(srcNorm, StringComparison.OrdinalIgnoreCase))
+                        {
+                            string rem = normTarget.Substring(srcNorm.Length);
+                            targetPath = dstNorm + rem;
+                            Log(string.Format("[Перенаправление] {0} -> {1}", normTarget, targetPath));
+                            break;
+                        }
+                    }
+                }
+            }
+
+            string driveRoot = Path.GetPathRoot(targetPath);
+            if (!string.IsNullOrEmpty(driveRoot) && !Directory.Exists(driveRoot))
+            {
+                bool redirected = false;
+                foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady))
+                {
+                    string candidate = drive.Name.TrimEnd('\\') + targetPath.Substring(driveRoot.TrimEnd('\\').Length);
+                    if (Directory.Exists(candidate) || Directory.Exists(Path.GetDirectoryName(candidate)))
+                    {
+                        Log(string.Format("Диск {0} не найден. Перенаправлено на: {1}", driveRoot, candidate));
+                        targetPath = candidate;
+                        redirected = true;
+                        break;
+                    }
+                }
+                if (!redirected && !Directory.Exists(driveRoot))
+                {
+                    Log(string.Format("Диск {0} отсутствует для «{1}». Используйте «ИНСТРУКЦИЯ_КУДА_КИДАТЬ.txt».", driveRoot, itemName));
+                    shouldSkip = true;
+                }
+            }
+
+            return targetPath;
+        }
+
+        private static string ReplaceCaseInsensitive(string input, string search, string replacement)
+        {
+            if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(search)) return input;
+            var sb = new StringBuilder(input.Length);
+            int idx = 0;
+            while (true)
+            {
+                int found = input.IndexOf(search, idx, StringComparison.OrdinalIgnoreCase);
+                if (found < 0)
+                {
+                    sb.Append(input, idx, input.Length - idx);
+                    break;
+                }
+                sb.Append(input, idx, found - idx);
+                sb.Append(replacement);
+                idx = found + search.Length;
+            }
+            return sb.ToString();
+        }
+
+        private static void RestoreObsAssets(BackupItem item, string backupDir, AppConfig cfg)
+        {
+            string mapPath = Path.Combine(backupDir, "_obs_assets_map.json");
+            if (!File.Exists(mapPath)) return;
+
+            try
+            {
+                var js = new JavaScriptSerializer();
+                js.MaxJsonLength = int.MaxValue;
+                var mapData = js.Deserialize<Dictionary<string, object>>(File.ReadAllText(mapPath, Encoding.UTF8));
+                if (mapData == null) return;
+
+                string sourceUserProfile = mapData.ContainsKey("sourceUserProfile") && mapData["sourceUserProfile"] != null
+                    ? mapData["sourceUserProfile"].ToString()
+                    : "";
+                string currentUserProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                bool userProfileChanged = !string.IsNullOrEmpty(sourceUserProfile) &&
+                    !string.IsNullOrEmpty(currentUserProfile) &&
+                    !sourceUserProfile.Equals(currentUserProfile, StringComparison.OrdinalIgnoreCase);
+
+                string assetsRoot = Path.Combine(backupDir, "_obs_assets");
+                int restoredCount = 0;
+
+                if (mapData.ContainsKey("assets") && mapData["assets"] is System.Collections.IEnumerable)
+                {
+                    foreach (var obj in (System.Collections.IEnumerable)mapData["assets"])
+                    {
+                        var entry = obj as IDictionary<string, object>;
+                        if (entry == null) continue;
+
+                        string originalPath = entry.ContainsKey("originalPath") && entry["originalPath"] != null ? entry["originalPath"].ToString() : "";
+                        string portablePath = entry.ContainsKey("portablePath") && entry["portablePath"] != null ? entry["portablePath"].ToString() : "";
+                        string relBackupPath = entry.ContainsKey("relBackupPath") && entry["relBackupPath"] != null ? entry["relBackupPath"].ToString() : "";
+                        bool isDir = entry.ContainsKey("isDir") && entry["isDir"] is bool && (bool)entry["isDir"];
+
+                        if (string.IsNullOrEmpty(relBackupPath)) continue;
+                        string srcPath = Path.Combine(assetsRoot, relBackupPath);
+
+                        string destPath = originalPath;
+                        if (userProfileChanged && !string.IsNullOrEmpty(portablePath) &&
+                            portablePath.StartsWith("%USERPROFILE%", StringComparison.OrdinalIgnoreCase))
+                        {
+                            destPath = Environment.ExpandEnvironmentVariables(portablePath);
+                        }
+
+                        bool shouldSkip;
+                        destPath = ResolveRestoreTargetPath(destPath, cfg, item != null ? item.name : "OBS Studio", out shouldSkip);
+                        if (shouldSkip || string.IsNullOrEmpty(destPath)) continue;
+
+                        if (isDir)
+                        {
+                            if (Directory.Exists(srcPath))
+                            {
+                                int dummy = 0;
+                                CopyDirectorySmart(srcPath, destPath, ref dummy);
+                                restoredCount++;
+                            }
+                        }
+                        else
+                        {
+                            if (File.Exists(srcPath))
+                            {
+                                string parentDir = Path.GetDirectoryName(destPath);
+                                if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+                                    Directory.CreateDirectory(parentDir);
+                                if (CopyFileWithRetry(srcPath, destPath))
+                                    restoredCount++;
+                            }
+                        }
+                    }
+                }
+
+                if (userProfileChanged && item != null && item.paths != null)
+                {
+                    string oldSlash = sourceUserProfile.Replace('\\', '/');
+                    string newSlash = currentUserProfile.Replace('\\', '/');
+                    string oldEscaped = sourceUserProfile.Replace("\\", "\\\\");
+                    string newEscaped = currentUserProfile.Replace("\\", "\\\\");
+
+                    foreach (var rawPath in item.paths)
+                    {
+                        bool shouldSkip;
+                        string resolvedCfgDir = ResolveRestoreTargetPath(Environment.ExpandEnvironmentVariables(rawPath), cfg, item.name, out shouldSkip);
+                        if (shouldSkip || string.IsNullOrEmpty(resolvedCfgDir) || !Directory.Exists(resolvedCfgDir)) continue;
+
+                        var jsonDirs = new List<string>
+                        {
+                            Path.Combine(resolvedCfgDir, "basic", "scenes"),
+                            Path.Combine(resolvedCfgDir, "plugin_config")
+                        };
+
+                        foreach (var jd in jsonDirs)
+                        {
+                            if (!Directory.Exists(jd)) continue;
+                            SearchOption opt = jd.EndsWith("scenes", StringComparison.OrdinalIgnoreCase)
+                                ? SearchOption.TopDirectoryOnly
+                                : SearchOption.AllDirectories;
+                            foreach (var jf in Directory.GetFiles(jd, "*.json", opt))
+                            {
+                                try
+                                {
+                                    string content = File.ReadAllText(jf, Encoding.UTF8);
+                                    string updated = ReplaceCaseInsensitive(content, oldSlash, newSlash);
+                                    updated = ReplaceCaseInsensitive(updated, oldEscaped, newEscaped);
+                                    updated = ReplaceCaseInsensitive(updated, sourceUserProfile, currentUserProfile);
+                                    if (!string.Equals(content, updated, StringComparison.Ordinal))
+                                    {
+                                        File.WriteAllText(jf, updated, new UTF8Encoding(false));
+                                    }
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                }
+
+                Log(string.Format("[OBS] Восстановлено внешних медиафайлов/ресурсов: {0}", restoredCount));
+            }
+            catch (Exception ex)
+            {
+                Log("[OBS] Ошибка восстановления внешних ресурсов: " + ex.Message);
+            }
+        }
+
         public static void PerformBackup(AppConfig cfg, Action<string, int> progress = null)
         {
             Log("=== ЗАПУСК РЕЗЕРВНОГО КОПИРОВАНИЯ ===");
@@ -3130,6 +3778,9 @@ namespace ClearCoreApp
                         }
                     }
                 }
+
+                // 2.5. Внешние медиафайлы и список плагинов OBS Studio
+                BackupObsAssets(item, targetDir, cfg, ref filesCopied, ref itemBytes);
 
                 // 3. Экспорт реестра
                 if (item.registryKeys != null)
@@ -3427,6 +4078,70 @@ namespace ClearCoreApp
                     batSb.AppendLine(")");
                 }
 
+                string obsMapFile = Path.Combine(targetDir, "_obs_assets_map.json");
+                if (File.Exists(obsMapFile))
+                {
+                    try
+                    {
+                        var js = new JavaScriptSerializer();
+                        js.MaxJsonLength = int.MaxValue;
+                        var mapData = js.Deserialize<Dictionary<string, object>>(File.ReadAllText(obsMapFile, Encoding.UTF8));
+                        if (mapData != null && mapData.ContainsKey("assets") && mapData["assets"] is System.Collections.IEnumerable)
+                        {
+                            var assetList = new List<IDictionary<string, object>>();
+                            foreach (var obj in (System.Collections.IEnumerable)mapData["assets"])
+                            {
+                                var d = obj as IDictionary<string, object>;
+                                if (d != null) assetList.Add(d);
+                            }
+
+                            if (assetList.Count > 0)
+                            {
+                                docSb.AppendLine(string.Format(isEn ? "{0}. External OBS Studio media assets (_obs_assets):" : "{0}. Внешние медиафайлы сцен OBS Studio (_obs_assets):", pIdx++));
+                                foreach (var entry in assetList)
+                                {
+                                    string orig = entry.ContainsKey("originalPath") && entry["originalPath"] != null ? entry["originalPath"].ToString() : "";
+                                    string rel = entry.ContainsKey("relBackupPath") && entry["relBackupPath"] != null ? entry["relBackupPath"].ToString() : "";
+                                    bool isDirEntry = entry.ContainsKey("isDir") && entry["isDir"] is bool && (bool)entry["isDir"];
+                                    if (string.IsNullOrEmpty(orig) || string.IsNullOrEmpty(rel)) continue;
+
+                                    string relWithRoot = Path.Combine("_obs_assets", rel);
+                                    docSb.AppendLine(string.Format("   {0} -> {1}", relWithRoot, orig));
+
+                                    if (isDirEntry)
+                                    {
+                                        batSb.AppendLine(string.Format("if exist \"{0}\" (", relWithRoot));
+                                        batSb.AppendLine(string.Format(isEn ? "    echo [OBS Asset] Folder \"{0}\" -> \"{1}\"..." : "    echo [OBS Медиа] Папка «{0}» -> «{1}»...", relWithRoot, orig));
+                                        batSb.AppendLine(string.Format("    if not exist \"{0}\" mkdir \"{0}\"", orig));
+                                        batSb.AppendLine(string.Format("    xcopy \"{0}\" \"{1}\" /E /I /H /Y /Q >nul", relWithRoot, orig));
+                                        batSb.AppendLine(")");
+                                    }
+                                    else
+                                    {
+                                        string parentDir = Path.GetDirectoryName(orig);
+                                        batSb.AppendLine(string.Format("if exist \"{0}\" (", relWithRoot));
+                                        batSb.AppendLine(string.Format(isEn ? "    echo [OBS Asset] File \"{0}\" -> \"{1}\"..." : "    echo [OBS Медиа] Файл «{0}» -> «{1}»...", relWithRoot, orig));
+                                        if (!string.IsNullOrEmpty(parentDir))
+                                            batSb.AppendLine(string.Format("    if not exist \"{0}\" mkdir \"{0}\"", parentDir));
+                                        batSb.AppendLine(string.Format("    copy /Y \"{0}\" \"{1}\" >nul", relWithRoot, orig));
+                                        batSb.AppendLine(")");
+                                    }
+                                }
+                                docSb.AppendLine();
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                if (File.Exists(Path.Combine(targetDir, "OBS_PLUGINS.txt")))
+                {
+                    docSb.AppendLine(string.Format(isEn
+                        ? "{0}. Third-party OBS plugins: see OBS_PLUGINS.txt in this folder and reinstall them on the new Windows system."
+                        : "{0}. Сторонние плагины OBS: откройте файл OBS_PLUGINS.txt в этой папке и переустановите их на новой Windows.", pIdx++));
+                    docSb.AppendLine();
+                }
+
                 docSb.AppendLine("--------------------------------------------------------------------------------");
                 if (isEn)
                 {
@@ -3508,63 +4223,9 @@ namespace ClearCoreApp
                 // 1. Восстановление файлов с адаптацией дисков
                 foreach (var rawPath in item.paths)
                 {
-                    string targetPath = Environment.ExpandEnvironmentVariables(rawPath);
-
-                    // Применение перенаправлений (Redirects)
-                    if (cfg.redirects != null && cfg.redirects.Count > 0)
-                    {
-                        string normTarget = targetPath.Replace('/', '\\');
-                        foreach (var rule in cfg.redirects)
-                        {
-                            if (string.IsNullOrWhiteSpace(rule.source) || string.IsNullOrWhiteSpace(rule.target)) continue;
-                            string srcNorm = Environment.ExpandEnvironmentVariables(rule.source).Replace('/', '\\').TrimEnd('\\');
-                            string dstNorm = Environment.ExpandEnvironmentVariables(rule.target).Replace('/', '\\').TrimEnd('\\');
-
-                            if (cfg.reverseRedirectsOnRestore)
-                            {
-                                if (normTarget.StartsWith(dstNorm, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    string rem = normTarget.Substring(dstNorm.Length);
-                                    targetPath = srcNorm + rem;
-                                    Log(string.Format("[Обратное перенаправление] {0} -> {1}", normTarget, targetPath));
-                                    break;
-                                }
-                            }
-                            else
-                            {
-                                if (normTarget.StartsWith(srcNorm, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    string rem = normTarget.Substring(srcNorm.Length);
-                                    targetPath = dstNorm + rem;
-                                    Log(string.Format("[Перенаправление] {0} -> {1}", normTarget, targetPath));
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    // Smart drive letter fallback if drive does not exist on this machine
-                    string driveRoot = Path.GetPathRoot(targetPath);
-                    if (!string.IsNullOrEmpty(driveRoot) && !Directory.Exists(driveRoot))
-                    {
-                        bool redirected = false;
-                        foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady))
-                        {
-                            string candidate = drive.Name.TrimEnd('\\') + targetPath.Substring(driveRoot.TrimEnd('\\').Length);
-                            if (Directory.Exists(candidate) || Directory.Exists(Path.GetDirectoryName(candidate)))
-                            {
-                                Log(string.Format("Диск {0} не найден. Перенаправлено на: {1}", driveRoot, candidate));
-                                targetPath = candidate;
-                                redirected = true;
-                                break;
-                            }
-                        }
-                        if (!redirected && !Directory.Exists(driveRoot))
-                        {
-                            Log(string.Format("Диск {0} отсутствует для «{1}». Используйте «ИНСТРУКЦИЯ_КУДА_КИДАТЬ.txt».", driveRoot, item.name));
-                            continue;
-                        }
-                    }
+                    bool shouldSkip;
+                    string targetPath = ResolveRestoreTargetPath(Environment.ExpandEnvironmentVariables(rawPath), cfg, item.name, out shouldSkip);
+                    if (shouldSkip) continue;
 
                     string itemName = Path.GetFileName(targetPath.TrimEnd('\\', '/'));
                     string candidateDir = !string.IsNullOrEmpty(itemName) ? Path.Combine(backupDir, itemName) : "";
@@ -3605,6 +4266,9 @@ namespace ClearCoreApp
                         }
                     }
                 }
+
+                // 1.5. Восстановление внешних медиафайлов и адаптация путей профиля для OBS Studio
+                RestoreObsAssets(item, backupDir, cfg);
 
                 // 2. Восстановление реестра из .reg файлов
                 try
@@ -4268,7 +4932,7 @@ namespace ClearCoreApp
 
             // 3. Браузерные кэши и кэши движков
             if (lower == "cache" || lower == "caches" || lower == "code cache" || lower == "gpucache" || 
-                lower == "dawncache" || lower == "shadercache" || lower == "ebwebview" || lower == "blob_storage")
+                lower == "dawncache" || lower == "shadercache" || lower == "shader-cache" || lower == "ebwebview" || lower == "blob_storage")
                 return true;
 
             // 4. Временные файлы, логи и загрузки
@@ -4325,7 +4989,7 @@ namespace ClearCoreApp
                         // Если все подпапки являются кэшем (EBWebView, Cache, GPUCache)
                         if (subdirs.Length > 0 && subdirs.All(sd => {
                             string sdn = Path.GetFileName(sd).ToLowerInvariant();
-                            return sdn == "ebwebview" || sdn == "cache" || sdn == "code cache" || sdn == "gpucache" || sdn == "dawncache" || sdn == "blob_storage";
+                            return sdn == "ebwebview" || sdn == "cache" || sdn == "code cache" || sdn == "gpucache" || sdn == "dawncache" || sdn == "shadercache" || sdn == "shader-cache" || sdn == "blob_storage";
                         }))
                         {
                             return true;
@@ -4459,7 +5123,8 @@ namespace ClearCoreApp
             string d = dirName.Trim().ToLowerInvariant();
             return d == "logs" || d == "log" || d == "cache" || d == "caches" ||
                    d == "code cache" || d == "gpucache" || d == "dawncache" ||
-                   d == "shadercache" || d == "grshadercache" || d == "crashpad" ||
+                   d == "shadercache" || d == "shader-cache" || d == "grshadercache" || d == "crashpad" ||
+                   d == "crashes" || d == "profiler_data" || d == ".sentinel" ||
                    d == "crashdumps" || d == "crash-reports" || d == "temp" || d == "tmp" ||
                    d == "update" || d == "updates" || d == "installer" ||
                    d == "ebwebview" || d == "blob_storage" ||
@@ -4665,6 +5330,7 @@ namespace ClearCoreApp
             // 1. Точные правила для популярных программ и утилит кастомизации Windows (не обрывают дальнейший поиск)
             string exeLower = exeName.ToLowerInvariant();
             string prodLower = cleanName.ToLowerInvariant();
+            bool isObsStudio = exeLower.Contains("obs") || prodLower.Contains("obs studio");
 
             // Windhawk (с анализом windhawk.ini, ModsSource и HKLM/HKCU реестра)
             if (exeLower == "windhawk" || prodLower.Contains("windhawk"))
@@ -4944,11 +5610,51 @@ namespace ClearCoreApp
                 result.SuggestedDescription = "Торрент-раздачи, статистика, настройки скорости и портов";
             }
             // OBS Studio
-            else if (exeLower.Contains("obs") || prodLower.Contains("obs studio"))
+            else if (isObsStudio)
             {
+                result.SuggestedName = "OBS Studio";
+                result.SuggestedDescription = I18n.CurrentLanguage == "en"
+                    ? "OBS Studio scenes, profiles, plugins config, and referenced media assets"
+                    : "Сцены, профили, настройки плагинов и внешние медиафайлы (фото/видео/оверлеи) OBS Studio";
+
                 string obsRoaming = Path.Combine(appData, "obs-studio");
                 if (Directory.Exists(obsRoaming)) AddUniquePath(result.Paths, ConvertToPortablePath(obsRoaming));
-                result.SuggestedDescription = "Сцены, источники, профили записи и ключи трансляций";
+
+                // Portable mode (obsRoot\config\obs-studio)
+                if (!string.IsNullOrEmpty(exeDir))
+                {
+                    string obsRoot = exeDir.TrimEnd('\\', '/');
+                    string normExeDir = obsRoot.ToLowerInvariant();
+                    if (normExeDir.EndsWith("\\bin\\64bit") || normExeDir.EndsWith("\\bin\\32bit"))
+                    {
+                        try { obsRoot = Directory.GetParent(Directory.GetParent(obsRoot).FullName).FullName; } catch { }
+                    }
+
+                    string portableCfg = Path.Combine(obsRoot, "config", "obs-studio");
+                    string argsLower = (lnkArgs ?? "").ToLowerInvariant();
+                    bool hasPortableFlag = File.Exists(Path.Combine(obsRoot, "portable_mode.txt"))
+                        || File.Exists(Path.Combine(obsRoot, "obs_portable_mode.txt"))
+                        || File.Exists(Path.Combine(obsRoot, "portable_mode"))
+                        || argsLower.Contains("--portable")
+                        || argsLower.Contains(" -p")
+                        || argsLower.StartsWith("-p");
+                    if ((hasPortableFlag || Directory.Exists(portableCfg)) && Directory.Exists(portableCfg))
+                    {
+                        AddUniquePath(result.Paths, ConvertToPortablePath(portableCfg));
+                    }
+                }
+
+                // System-wide third-party plugins in %PROGRAMDATA%\obs-studio\plugins
+                string obsProgDataPlugins = Path.Combine(programData, "obs-studio", "plugins");
+                if (Directory.Exists(obsProgDataPlugins))
+                {
+                    try
+                    {
+                        if (Directory.GetFileSystemEntries(obsProgDataPlugins).Length > 0)
+                            AddUniquePath(result.Paths, ConvertToPortablePath(obsProgDataPlugins));
+                    }
+                    catch { }
+                }
             }
             // Notepad++
             else if (exeLower.Contains("notepad++") || prodLower.Contains("notepad++"))
@@ -5292,6 +5998,30 @@ namespace ClearCoreApp
                         ? "ℹ️ Program \"{0}\" was detected, but no settings folders were found in standard locations. Specify paths manually."
                         : "ℹ️ Программа «{0}» определена, но папки настроек в стандартных местах не найдены. Укажите путь вручную.",
                     cleanName);
+            }
+
+            if (isObsStudio)
+            {
+                try
+                {
+                    var obsDirs = GetObsConfigDirs(result.Paths);
+                    var obsAssets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var obsPlugins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var od in obsDirs)
+                    {
+                        foreach (var a in CollectObsReferencedAssets(od)) obsAssets.Add(a.originalPath);
+                        foreach (var p in CollectObsThirdPartyPlugins(od)) obsPlugins.Add(p);
+                    }
+                    if (obsAssets.Count > 0 || obsPlugins.Count > 0)
+                    {
+                        result.StatusMessage += Environment.NewLine + string.Format(
+                            I18n.CurrentLanguage == "en"
+                                ? "📸 External media assets in scenes: {0}, third-party plugins: {1} (will be backed up automatically)."
+                                : "📸 Внешних медиафайлов из сцен: {0}, сторонних плагинов: {1} (будут сохранены автоматически).",
+                            obsAssets.Count, obsPlugins.Count);
+                    }
+                }
+                catch { }
             }
 
             return result;
@@ -5643,7 +6373,7 @@ namespace ClearCoreApp
 
     public static class UpdateManager
     {
-        public const string CURRENT_VERSION = "1.0.6";
+        public const string CURRENT_VERSION = "1.0.7";
         public const string LATEST_RELEASE_API = "https://api.github.com/repos/CClearHub/ClearCore/releases/latest";
         public const string LATEST_RELEASE_WEB = "https://github.com/CClearHub/ClearCore/releases/latest";
 
