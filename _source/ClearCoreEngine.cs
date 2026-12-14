@@ -5490,7 +5490,7 @@ namespace ClearCoreApp
 
     public static class UpdateManager
     {
-        public const string CURRENT_VERSION = "1.0.4";
+        public const string CURRENT_VERSION = "1.0.5";
         public const string LATEST_RELEASE_API = "https://api.github.com/repos/CClearHub/ClearCore/releases/latest";
         public const string LATEST_RELEASE_WEB = "https://github.com/CClearHub/ClearCore/releases/latest";
 

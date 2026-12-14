@@ -56,6 +56,8 @@ namespace ClearCoreApp
 
         // Backup View controls
         private StackPanel _cardsPanel;
+        private ColumnDefinition _backupCenterCol;
+        private bool _isTwoColumnLayout;
         private Button _btnFilterAll;
         private Button _btnFilterGames;
         private Button _btnFilterApps;
@@ -271,6 +273,7 @@ namespace ClearCoreApp
                 if (_mainGrid != null)
                     _mainGrid.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
                 UpdateMaximizeIcon();
+                UpdateBackupLayout(ActualWidth > 0 ? ActualWidth : Width);
             };
 
             Loaded += (s, e) =>
@@ -1425,15 +1428,11 @@ namespace ClearCoreApp
                 Margin = new Thickness(16, 0, 16, 0)
             };
             _backupView.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Left FAB
-            var centerCol = new ColumnDefinition { Width = new GridLength(820) };
-            _backupView.ColumnDefinitions.Add(centerCol);
+            _backupCenterCol = new ColumnDefinition { Width = new GridLength(820) };
+            _backupView.ColumnDefinitions.Add(_backupCenterCol);
             _backupView.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Right FABs
 
-            SizeChanged += (s, e) =>
-            {
-                double avail = e.NewSize.Width - 32 - 64 - 16 - 16 - 64;
-                centerCol.Width = new GridLength(Math.Max(360, Math.Min(820, avail)));
-            };
+            SizeChanged += (s, e) => UpdateBackupLayout(e.NewSize.Width);
 
             // Left Column: GitHub & Telegram stacked at top-left next to the cards, Restore at bottom
             var leftTopLinksHost = new StackPanel
@@ -4878,6 +4877,23 @@ namespace ClearCoreApp
             UpdateWallpaperDisplay();
         }
 
+        private void UpdateBackupLayout(double windowWidth)
+        {
+            if (_backupCenterCol == null) return;
+            double avail = windowWidth - 32 - 64 - 16 - 16 - 64;
+            bool useTwoCols = (WindowState == WindowState.Maximized && avail >= 980) || avail >= 1140;
+            double targetWidth = useTwoCols
+                ? Math.Max(980, Math.Min(1480, avail))
+                : Math.Max(360, Math.Min(820, avail));
+            _backupCenterCol.Width = new GridLength(targetWidth);
+
+            if (useTwoCols != _isTwoColumnLayout)
+            {
+                _isTwoColumnLayout = useTwoCols;
+                RefreshCards();
+            }
+        }
+
         // ==========================================
         // REFRESH CARDS
         // ==========================================
@@ -4885,11 +4901,11 @@ namespace ClearCoreApp
         {
             _cardsPanel.Children.Clear();
 
-            var filtered = _config.items.Where(x =>
-            {
-                if (_currentFilter == "ALL") return true;
-                return x.type == _currentFilter;
-            }).ToList();
+            var filtered = _config.items
+                .Where(x => _currentFilter == "ALL" || x.type == _currentFilter)
+                .OrderBy(x => x.name ?? string.Empty, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(x => x.type ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
             var p = WindowHelper.BuildThemePalette(_config);
 
@@ -4926,6 +4942,34 @@ namespace ClearCoreApp
                 });
                 emptyBorder.Child = emptyStack;
                 _cardsPanel.Children.Add(emptyBorder);
+            }
+            else if (_isTwoColumnLayout)
+            {
+                var columnsGrid = new Grid
+                {
+                    HorizontalAlignment = HorizontalAlignment.Stretch
+                };
+                columnsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                columnsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+                columnsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var leftCol = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
+                var rightCol = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
+
+                for (int i = 0; i < filtered.Count; i++)
+                {
+                    var card = CreateItemCard(filtered[i]);
+                    if (i % 2 == 0)
+                        leftCol.Children.Add(card);
+                    else
+                        rightCol.Children.Add(card);
+                }
+
+                Grid.SetColumn(leftCol, 0);
+                Grid.SetColumn(rightCol, 2);
+                columnsGrid.Children.Add(leftCol);
+                columnsGrid.Children.Add(rightCol);
+                _cardsPanel.Children.Add(columnsGrid);
             }
             else
             {
