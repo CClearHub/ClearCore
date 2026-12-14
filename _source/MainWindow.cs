@@ -278,6 +278,7 @@ namespace ClearCoreApp
 
             Loaded += (s, e) =>
             {
+                UpdateBackupLayout(ActualWidth > 0 ? ActualWidth : Width);
                 CheckUpdatesInBackground(0);
                 var updateTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(15) };
                 updateTimer.Tick += (ts, te) =>
@@ -544,23 +545,23 @@ namespace ClearCoreApp
                     RunBackupAsync();
             };
 
-            _btnGitHub = CreateCrystalLinkFloatingButton(
-                "GITHUB",
-                "github.png",
-                "BtnGitHubTip",
-                "https://github.com/CClearHub",
-                new Thickness(0, 0, 0, 14),
-                0.0,
-                new Thickness(0, -2, 6, 0));
-
             _btnTelegram = CreateCrystalLinkFloatingButton(
                 "TELEGRAM",
                 "telegram.png",
                 "BtnTelegramTip",
                 "https://t.me/clear_hub",
-                new Thickness(0),
+                new Thickness(0, 0, 14, 0),
                 2.3,
                 new Thickness(0, 4, -2, 0));
+
+            _btnGitHub = CreateCrystalLinkFloatingButton(
+                "GITHUB",
+                "github.png",
+                "BtnGitHubTip",
+                "https://github.com/CClearHub",
+                new Thickness(0),
+                0.0,
+                new Thickness(0, -2, 6, 0));
 
             _tabBtnRestore = CreateFloatingCircleButton(
                 "RESTORE",
@@ -627,8 +628,9 @@ namespace ClearCoreApp
             };
             ToolTipService.SetInitialShowDelay(btn, 180);
             ToolTipService.SetShowDuration(btn, 12000);
-            ToolTipService.SetPlacement(btn, System.Windows.Controls.Primitives.PlacementMode.Right);
-            ToolTipService.SetHorizontalOffset(btn, 8);
+            ToolTipService.SetPlacement(btn, System.Windows.Controls.Primitives.PlacementMode.Top);
+            ToolTipService.SetHorizontalOffset(btn, 0);
+            ToolTipService.SetVerticalOffset(btn, -6);
 
             var root = new Grid
             {
@@ -1434,20 +1436,7 @@ namespace ClearCoreApp
 
             SizeChanged += (s, e) => UpdateBackupLayout(e.NewSize.Width);
 
-            // Left Column: GitHub & Telegram stacked at top-left next to the cards, Restore at bottom
-            var leftTopLinksHost = new StackPanel
-            {
-                Orientation = Orientation.Vertical,
-                VerticalAlignment = VerticalAlignment.Top,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 118, 16, 0),
-                Background = null
-            };
-            leftTopLinksHost.Children.Add(_btnGitHub);
-            leftTopLinksHost.Children.Add(_btnTelegram);
-            Grid.SetColumn(leftTopLinksHost, 0);
-            _backupView.Children.Add(leftTopLinksHost);
-
+            // Left Column: Restore button at bottom-left next to the cards
             var leftFabHost = new Grid
             {
                 VerticalAlignment = VerticalAlignment.Bottom,
@@ -2533,7 +2522,27 @@ namespace ClearCoreApp
             _settingsNavAppearance.Click += (s, e) => SwitchSettingsSection("APPEARANCE");
             sideStack.Children.Add(_settingsNavAppearance);
 
-            _settingsSidebarBorder.Child = sideStack;
+            var sideContainer = new Grid();
+            sideContainer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            sideContainer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            Grid.SetRow(sideStack, 0);
+            sideContainer.Children.Add(sideStack);
+
+            var sideLinksStack = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 12, 0, 0),
+                Background = null
+            };
+            sideLinksStack.Children.Add(_btnTelegram);
+            sideLinksStack.Children.Add(_btnGitHub);
+            Grid.SetRow(sideLinksStack, 1);
+            sideContainer.Children.Add(sideLinksStack);
+
+            _settingsSidebarBorder.Child = sideContainer;
             Grid.SetColumn(_settingsSidebarBorder, 0);
             modalGrid.Children.Add(_settingsSidebarBorder);
 
@@ -4956,10 +4965,11 @@ namespace ClearCoreApp
                 var leftCol = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
                 var rightCol = new StackPanel { HorizontalAlignment = HorizontalAlignment.Stretch };
 
+                int mid = (filtered.Count + 1) / 2;
                 for (int i = 0; i < filtered.Count; i++)
                 {
                     var card = CreateItemCard(filtered[i]);
-                    if (i % 2 == 0)
+                    if (i < mid)
                         leftCol.Children.Add(card);
                     else
                         rightCol.Children.Add(card);
