@@ -65,6 +65,7 @@ namespace ClearCoreApp
 
         // Other View (Settings) controls
         private ConstellationCanvas _bgCanvas;
+        private System.Windows.Media.Effects.BlurEffect _bgBackdropBlurEffect;
         private Grid _wallpaperLayer;
         private Image _wallpaperImage;
         private System.Windows.Media.Effects.BlurEffect _wallpaperBlurEffect;
@@ -82,6 +83,12 @@ namespace ClearCoreApp
         private TextBlock _settingsRightSubtitle;
         private ScrollViewer _generalSettingsScroll;
         private ScrollViewer _appearanceSettingsScroll;
+        private Grid _generalLayoutHost;
+        private Grid _appearanceLayoutHost;
+        private List<FrameworkElement> _generalSectionCards = new List<FrameworkElement>();
+        private List<FrameworkElement> _appearanceSectionCards = new List<FrameworkElement>();
+        private DockPanel _appearanceWallpaperHeader;
+        private bool _isSettingsTwoColumnLayout;
         private string _activeSettingsSection = "GENERAL";
         private bool _suppressAppearanceEvents = false;
         private DispatcherTimer _configSaveTimer;
@@ -253,9 +260,9 @@ namespace ClearCoreApp
             MinWidth = 980;
             MinHeight = 650;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, sans-serif");
+            FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI Variable Text, Segoe UI, sans-serif");
             TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
-            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
 
             WindowHelper.ApplyTitleBarTheme(this, _config.theme != "light");
 
@@ -390,6 +397,7 @@ namespace ClearCoreApp
             // Animated Origami Constellation Background
             _bgCanvas = new ConstellationCanvas();
             _bgCanvas.IsActive = _config.enableBackgroundAnimation;
+            _bgBackdropBlurEffect = new System.Windows.Media.Effects.BlurEffect { Radius = 0 };
             Grid.SetRowSpan(_bgCanvas, 3);
             Panel.SetZIndex(_bgCanvas, -1);
             mainGrid.Children.Add(_bgCanvas);
@@ -1678,11 +1686,12 @@ namespace ClearCoreApp
             var bkpBox = CreateSettingsBox();
             var bkpStack = new StackPanel { Orientation = Orientation.Vertical };
 
-            // Retention row
-            var retRow = new StackPanel { Orientation = Orientation.Horizontal };
+            // Retention row (WrapPanel so the second stepper never clips on narrower panes)
+            var retRow = new WrapPanel { Orientation = Orientation.Horizontal };
+            var fullStepperGroup = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 18, 4) };
             var lblFull = CreateLabel("RetentionFull");
             lblFull.ToolTip = I18n.T("RetentionFullDesc");
-            retRow.Children.Add(lblFull);
+            fullStepperGroup.Children.Add(lblFull);
 
             var btnMinusFull = CreateStepperButton("-", () =>
             {
@@ -1694,7 +1703,7 @@ namespace ClearCoreApp
                 }
             });
             btnMinusFull.ToolTip = I18n.T("RetentionFullDesc");
-            retRow.Children.Add(btnMinusFull);
+            fullStepperGroup.Children.Add(btnMinusFull);
 
             _retentionFullText = new TextBlock
             {
@@ -1706,7 +1715,7 @@ namespace ClearCoreApp
                 ToolTip = I18n.T("RetentionFullDesc")
             };
             _retentionFullText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-            retRow.Children.Add(_retentionFullText);
+            fullStepperGroup.Children.Add(_retentionFullText);
 
             var btnPlusFull = CreateStepperButton("+", () =>
             {
@@ -1718,12 +1727,13 @@ namespace ClearCoreApp
                 }
             });
             btnPlusFull.ToolTip = I18n.T("RetentionFullDesc");
-            retRow.Children.Add(btnPlusFull);
+            fullStepperGroup.Children.Add(btnPlusFull);
+            retRow.Children.Add(fullStepperGroup);
 
+            var diffStepperGroup = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
             var lblDiff = CreateLabel("RetentionDiff");
-            lblDiff.Margin = new Thickness(24, 0, 0, 0);
             lblDiff.ToolTip = I18n.T("RetentionDiffDesc");
-            retRow.Children.Add(lblDiff);
+            diffStepperGroup.Children.Add(lblDiff);
 
             var btnMinusDiff = CreateStepperButton("-", () =>
             {
@@ -1735,7 +1745,7 @@ namespace ClearCoreApp
                 }
             });
             btnMinusDiff.ToolTip = I18n.T("RetentionDiffDesc");
-            retRow.Children.Add(btnMinusDiff);
+            diffStepperGroup.Children.Add(btnMinusDiff);
 
             _retentionDiffText = new TextBlock
             {
@@ -1747,7 +1757,7 @@ namespace ClearCoreApp
                 ToolTip = I18n.T("RetentionDiffDesc")
             };
             _retentionDiffText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-            retRow.Children.Add(_retentionDiffText);
+            diffStepperGroup.Children.Add(_retentionDiffText);
 
             var btnPlusDiff = CreateStepperButton("+", () =>
             {
@@ -1759,7 +1769,8 @@ namespace ClearCoreApp
                 }
             });
             btnPlusDiff.ToolTip = I18n.T("RetentionDiffDesc");
-            retRow.Children.Add(btnPlusDiff);
+            diffStepperGroup.Children.Add(btnPlusDiff);
+            retRow.Children.Add(diffStepperGroup);
 
             bkpStack.Children.Add(retRow);
 
@@ -2215,8 +2226,9 @@ namespace ClearCoreApp
             clStack.Children.Add(rclSettingsGrid);
 
             // Row 4: Action buttons & Sync Checkbox
-            var rclActionRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
+            var rclActionRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
             _btnSyncCloudNow = CreateStyledButton(I18n.T("BtnSyncCloudNow"), Colors.Transparent, null, 13.5, false);
+            _btnSyncCloudNow.Margin = new Thickness(0, 0, 14, 4);
             _btnSyncCloudNow.Click += async (s, e) =>
             {
                 _btnSyncCloudNow.IsEnabled = false;
@@ -2244,7 +2256,7 @@ namespace ClearCoreApp
             _locButtons.Add(new Tuple<Button, string>(_btnSyncCloudNow, "BtnSyncCloudNow"));
 
             _chkSyncCloudOnBackup = CreateCheckBox("ChkSyncCloudOnBackup", _config.syncCloudOnBackup);
-            _chkSyncCloudOnBackup.Margin = new Thickness(20, 0, 0, 0);
+            _chkSyncCloudOnBackup.Margin = new Thickness(0, 4, 0, 4);
             _chkSyncCloudOnBackup.VerticalAlignment = VerticalAlignment.Center;
             _chkSyncCloudOnBackup.Click += (s, e) =>
             {
@@ -2451,9 +2463,23 @@ namespace ClearCoreApp
             redirBox.Child = redirStack;
             contentStack.Children.Add(redirBox);
 
+            _generalSectionCards.Clear();
+            while (contentStack.Children.Count >= 2)
+            {
+                var header = contentStack.Children[0];
+                var box = contentStack.Children[1];
+                contentStack.Children.RemoveAt(0);
+                contentStack.Children.RemoveAt(0);
+                var secWrap = new StackPanel { Orientation = Orientation.Vertical };
+                secWrap.Children.Add(header);
+                secWrap.Children.Add(box);
+                _generalSectionCards.Add(secWrap);
+            }
+            _generalLayoutHost = new Grid { Margin = new Thickness(0, 4, 14, 24) };
+
             _generalSettingsScroll = new ScrollViewer
             {
-                Content = contentStack,
+                Content = _generalLayoutHost,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
@@ -2461,10 +2487,11 @@ namespace ClearCoreApp
             // ==========================================
             // TAB 2 STACK: ОФОРМЛЕНИЕ (APPEARANCE)
             // ==========================================
-            var appearanceStack = BuildAppearanceSettingsStack();
+            BuildAppearanceSettingsStack();
+            _appearanceLayoutHost = new Grid { Margin = new Thickness(0, 2, 14, 24) };
             _appearanceSettingsScroll = new ScrollViewer
             {
-                Content = appearanceStack,
+                Content = _appearanceLayoutHost,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
                 Visibility = Visibility.Collapsed
@@ -2634,6 +2661,8 @@ namespace ClearCoreApp
                     SwitchTab("BACKUP");
                 }
             };
+
+            ApplySettingsColumnsLayout(_isSettingsTwoColumnLayout, true);
         }
 
         private Button CreateSettingsSidebarButton(string icon, string locKey, string tag)
@@ -2709,11 +2738,18 @@ namespace ClearCoreApp
         {
             var stack = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 2, 14, 24) };
 
-            // Section Header: Visual
-            var secVisual = new TextBlock { Text = I18n.T("AppearanceSectionVisual"), FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10) };
+            // Section Header: Visual (matched height with Wallpaper header for 2-column alignment)
+            var visHeaderDock = new DockPanel { MinHeight = 32, Margin = new Thickness(0, 0, 0, 10) };
+            var secVisual = new TextBlock
+            {
+                Text = I18n.T("AppearanceSectionVisual"),
+                FontSize = 16,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
             _locTextBlocks.Add(new Tuple<TextBlock, string>(secVisual, "AppearanceSectionVisual"));
-            _appearanceMutedTexts.Add(secVisual);
-            stack.Children.Add(secVisual);
+            _sectionHeaderTexts.Add(secVisual);
+            visHeaderDock.Children.Add(secVisual);
 
             // Visual Settings Card
             var visCard = CreateSettingsBox();
@@ -2934,14 +2970,17 @@ namespace ClearCoreApp
             visStack.Children.Add(CreateAppearanceRow("AnimatedBgLabel", animBgRightPanel, false));
 
             visCard.Child = visStack;
-            stack.Children.Add(visCard);
+            var visSection = new StackPanel { Orientation = Orientation.Vertical };
+            visSection.Children.Add(visHeaderDock);
+            visSection.Children.Add(visCard);
 
             // ==========================================
             // WALLPAPER SECTION HEADER + BUTTONS
             // ==========================================
-            var wpHeaderDock = new DockPanel { Margin = new Thickness(0, 16, 0, 10) };
+            var wpHeaderDock = new DockPanel { MinHeight = 32, Margin = new Thickness(0, 18, 0, 10) };
+            _appearanceWallpaperHeader = wpHeaderDock;
             var wpTitleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var wpTitle = new TextBlock { Text = I18n.T("WallpaperTitle"), FontSize = 15.5, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
+            var wpTitle = new TextBlock { Text = I18n.T("WallpaperTitle"), FontSize = 16, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center };
             _locTextBlocks.Add(new Tuple<TextBlock, string>(wpTitle, "WallpaperTitle"));
             _sectionHeaderTexts.Add(wpTitle);
             wpTitleRow.Children.Add(wpTitle);
@@ -2981,7 +3020,6 @@ namespace ClearCoreApp
             wpBtnsRow.Children.Add(_btnRemoveWallpaper);
             DockPanel.SetDock(wpBtnsRow, Dock.Right);
             wpHeaderDock.Children.Add(wpBtnsRow);
-            stack.Children.Add(wpHeaderDock);
 
             // Wallpaper Settings Card
             var wpCard = CreateSettingsBox();
@@ -3013,7 +3051,7 @@ namespace ClearCoreApp
             p1Inner.Children.Add(_previewMainImg);
             p1Inner.Children.Add(_previewMainFade);
             p1Inner.Children.Add(_previewMainPill);
-            _previewMainCard = new Border { Height = 132, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), ClipToBounds = true, Child = p1Inner };
+            _previewMainCard = new Border { Height = 172, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), ClipToBounds = true, Child = p1Inner };
             prev1Stack.Children.Add(_previewMainCard);
             Grid.SetColumn(prev1Stack, 0);
             previewsGrid.Children.Add(prev1Stack);
@@ -3035,7 +3073,7 @@ namespace ClearCoreApp
             p2Inner.Children.Add(_previewSettingsImg);
             p2Inner.Children.Add(_previewSettingsFade);
             p2Inner.Children.Add(_previewSettingsText);
-            _previewSettingsCard = new Border { Height = 132, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), ClipToBounds = true, Child = p2Inner };
+            _previewSettingsCard = new Border { Height = 172, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1), ClipToBounds = true, Child = p2Inner };
             prev2Stack.Children.Add(_previewSettingsCard);
             Grid.SetColumn(prev2Stack, 2);
             previewsGrid.Children.Add(prev2Stack);
@@ -3158,7 +3196,14 @@ namespace ClearCoreApp
             wpStack.Children.Add(CreateAppearanceRow("WallpaperSmoothFadeLabel", _wpFadeToggleChk, false));
 
             wpCard.Child = wpStack;
-            stack.Children.Add(wpCard);
+
+            var wpSection = new StackPanel { Orientation = Orientation.Vertical };
+            wpSection.Children.Add(wpHeaderDock);
+            wpSection.Children.Add(wpCard);
+
+            _appearanceSectionCards.Clear();
+            _appearanceSectionCards.Add(visSection);
+            _appearanceSectionCards.Add(wpSection);
 
             return stack;
         }
@@ -3550,7 +3595,7 @@ namespace ClearCoreApp
             var row = new Border
             {
                 BorderThickness = new Thickness(0, 0, 0, bottomBorder ? 1 : 0),
-                Padding = new Thickness(0, 12, 0, 12)
+                Padding = new Thickness(0, 15, 0, 15)
             };
             if (bottomBorder) _appearanceRows.Add(row);
             var dock = new DockPanel();
@@ -3573,7 +3618,7 @@ namespace ClearCoreApp
             var row = new Border
             {
                 BorderThickness = new Thickness(0, 0, 0, bottomBorder ? 1 : 0),
-                Padding = new Thickness(0, 12, 0, 12)
+                Padding = new Thickness(0, 15, 0, 15)
             };
             if (bottomBorder) _appearanceRows.Add(row);
             var dock = new DockPanel();
@@ -3750,11 +3795,17 @@ namespace ClearCoreApp
 
             if (_wallpaperImage != null)
                 _wallpaperImage.Opacity = activeOpacity;
-            if (_wallpaperBlurEffect != null) _wallpaperBlurEffect.Radius = _config.wallpaperBlur;
+            double glassBlur = WindowHelper.BuildThemePalette(_config).GlassBackdropBlurRadius;
+            if (_wallpaperBlurEffect != null) _wallpaperBlurEffect.Radius = _config.wallpaperBlur + glassBlur;
+            if (_bgCanvas != null && _bgBackdropBlurEffect != null)
+            {
+                _bgBackdropBlurEffect.Radius = glassBlur;
+                _bgCanvas.Effect = glassBlur > 0.1 ? _bgBackdropBlurEffect : null;
+            }
             if (_previewMainImg != null) _previewMainImg.Opacity = mainOpacity;
             if (_previewSettingsImg != null) _previewSettingsImg.Opacity = _config.wallpaperShowOn == "main" ? 0.0 : settingsOpacity;
-            if (_previewMainBlur != null) _previewMainBlur.Radius = _config.wallpaperBlur * 0.45;
-            if (_previewSettingsBlur != null) _previewSettingsBlur.Radius = _config.wallpaperBlur * 0.45;
+            if (_previewMainBlur != null) _previewMainBlur.Radius = _config.wallpaperBlur * 0.45 + glassBlur * 0.35;
+            if (_previewSettingsBlur != null) _previewSettingsBlur.Radius = _config.wallpaperBlur * 0.45 + glassBlur * 0.35;
 
             Color bgCol = AppearanceHelper.ParseHexColor(_config.backgroundColor, Color.FromRgb(15, 17, 23));
             if (_wallpaperFadeRect != null)
@@ -4509,9 +4560,9 @@ namespace ClearCoreApp
             var box = new Border
             {
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(18, 14, 18, 14),
-                Margin = new Thickness(0, 0, 0, 10)
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(20, 15, 20, 15),
+                Margin = new Thickness(0, 0, 0, 12)
             };
             box.SetResourceReference(Border.BackgroundProperty, "SurfaceBgBrush");
             box.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
@@ -4797,13 +4848,22 @@ namespace ClearCoreApp
 
             if (_settingsModalCard != null)
             {
-                _settingsModalCard.Background = p.ModalBgBrush;
-                _settingsModalCard.BorderBrush = p.BorderBrush;
+                _settingsModalCard.Background = p.GlassModalBrush;
+                _settingsModalCard.BorderBrush = p.GlassBorderBrush;
+                _settingsModalCard.BorderThickness = p.GlassBorderThickness;
+                var modalShadow = _settingsModalCard.Effect as System.Windows.Media.Effects.DropShadowEffect;
+                if (modalShadow != null)
+                {
+                    bool is3D = p.GlassStyle == "liquid3d";
+                    modalShadow.BlurRadius = is3D ? 38 : 28;
+                    modalShadow.ShadowDepth = is3D ? 10 : 6;
+                    modalShadow.Opacity = is3D ? 0.65 : 0.50;
+                }
             }
             if (_settingsSidebarBorder != null)
             {
-                _settingsSidebarBorder.Background = p.SidebarBgBrush;
-                _settingsSidebarBorder.BorderBrush = p.BorderBrush;
+                _settingsSidebarBorder.Background = p.GlassSidebarBrush;
+                _settingsSidebarBorder.BorderBrush = p.GlassBorderBrush;
             }
             UpdateSettingsSidebarTheme();
 
@@ -4836,16 +4896,18 @@ namespace ClearCoreApp
             }
             if (_previewMainPill != null)
             {
-                _previewMainPill.Background = p.SurfaceBgBrush;
-                _previewMainPill.BorderBrush = p.BorderBrush;
+                _previewMainPill.Background = p.GlassSurfaceBrush;
+                _previewMainPill.BorderBrush = p.GlassBorderBrush;
+                _previewMainPill.BorderThickness = p.GlassBorderThickness;
             }
             if (_previewMainText != null) _previewMainText.Foreground = p.TextBrush;
             if (_previewSettingsText != null) _previewSettingsText.Foreground = p.TextBrush;
 
             foreach (var box in _settingsBoxes)
             {
-                box.Background = p.SurfaceBgBrush;
-                box.BorderBrush = p.BorderBrush;
+                box.Background = p.GlassSurfaceBrush;
+                box.BorderBrush = p.GlassBorderBrush;
+                box.BorderThickness = p.GlassBorderThickness;
             }
 
             foreach (var tb in _sectionHeaderTexts) tb.Foreground = p.TextBrush;
@@ -4900,6 +4962,87 @@ namespace ClearCoreApp
             {
                 _isTwoColumnLayout = useTwoCols;
                 RefreshCards();
+            }
+
+            if (_settingsModalCard != null)
+            {
+                _settingsModalCard.MaxWidth = useTwoCols ? 1620 : 1040;
+                _settingsModalCard.MaxHeight = double.PositiveInfinity;
+                _settingsModalCard.VerticalAlignment = VerticalAlignment.Stretch;
+                _settingsModalCard.Margin = useTwoCols
+                    ? new Thickness(28, 8, 28, 28)
+                    : new Thickness(40, 8, 40, 28);
+            }
+            ApplySettingsColumnsLayout(useTwoCols, false);
+        }
+
+        private void ApplySettingsColumnsLayout(bool twoCols, bool force)
+        {
+            if (!force && twoCols == _isSettingsTwoColumnLayout &&
+                _generalLayoutHost != null && _generalLayoutHost.Children.Count > 0)
+                return;
+
+            _isSettingsTwoColumnLayout = twoCols;
+            if (_appearanceWallpaperHeader != null)
+                _appearanceWallpaperHeader.Margin = twoCols ? new Thickness(0, 0, 0, 10) : new Thickness(0, 18, 0, 10);
+
+            ReflowSectionHost(_generalLayoutHost, _generalSectionCards, twoCols);
+            ReflowSectionHost(_appearanceLayoutHost, _appearanceSectionCards, twoCols);
+        }
+
+        private static void ReflowSectionHost(Grid host, List<FrameworkElement> cards, bool twoCols)
+        {
+            if (host == null || cards == null) return;
+            foreach (var card in cards)
+            {
+                var p = VisualTreeHelper.GetParent(card) as Panel;
+                if (p != null) p.Children.Remove(card);
+            }
+            host.Children.Clear();
+            host.ColumnDefinitions.Clear();
+
+            if (twoCols && cards.Count >= 2)
+            {
+                host.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                host.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+                host.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var leftCol = new StackPanel { Orientation = Orientation.Vertical };
+                var rightCol = new StackPanel { Orientation = Orientation.Vertical };
+
+                int mid = (cards.Count + 1) / 2;
+                for (int i = 0; i < cards.Count; i++)
+                {
+                    SetTopHeaderMargin(cards[i], (i == 0 || i == mid) ? new Thickness(0, 2, 0, 8) : new Thickness(0, 16, 0, 8));
+                    if (i < mid) leftCol.Children.Add(cards[i]);
+                    else rightCol.Children.Add(cards[i]);
+                }
+
+                Grid.SetColumn(leftCol, 0);
+                Grid.SetColumn(rightCol, 2);
+                host.Children.Add(leftCol);
+                host.Children.Add(rightCol);
+            }
+            else
+            {
+                var singleCol = new StackPanel { Orientation = Orientation.Vertical };
+                for (int i = 0; i < cards.Count; i++)
+                {
+                    SetTopHeaderMargin(cards[i], i == 0 ? new Thickness(0, 2, 0, 8) : new Thickness(0, 16, 0, 8));
+                    singleCol.Children.Add(cards[i]);
+                }
+                host.Children.Add(singleCol);
+            }
+        }
+
+        private static void SetTopHeaderMargin(FrameworkElement sectionCard, Thickness margin)
+        {
+            var sp = sectionCard as StackPanel;
+            if (sp != null && sp.Children.Count > 0)
+            {
+                var header = sp.Children[0] as StackPanel;
+                if (header != null)
+                    header.Margin = margin;
             }
         }
 
@@ -5000,9 +5143,9 @@ namespace ClearCoreApp
 
             var cardBorder = new Border
             {
-                Background = p.SurfaceBgBrush,
-                BorderBrush = p.BorderBrush,
-                BorderThickness = new Thickness(1),
+                Background = p.GlassSurfaceBrush,
+                BorderBrush = p.GlassBorderBrush,
+                BorderThickness = p.GlassBorderThickness,
                 CornerRadius = new CornerRadius(14),
                 Padding = new Thickness(20, 16, 20, 16),
                 Margin = new Thickness(0, 0, 0, 12),

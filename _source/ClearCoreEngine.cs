@@ -223,6 +223,14 @@ namespace ClearCoreApp
             public System.Windows.Media.SolidColorBrush DangerSoftBrush { get; set; }
             public System.Windows.Media.SolidColorBrush DangerBorderBrush { get; set; }
             public System.Windows.Media.SolidColorBrush DangerOnTextBrush { get; set; }
+
+            public string GlassStyle { get; set; }
+            public double GlassBackdropBlurRadius { get; set; }
+            public System.Windows.Thickness GlassBorderThickness { get; set; }
+            public System.Windows.Media.Brush GlassSurfaceBrush { get; set; }
+            public System.Windows.Media.Brush GlassModalBrush { get; set; }
+            public System.Windows.Media.Brush GlassSidebarBrush { get; set; }
+            public System.Windows.Media.Brush GlassBorderBrush { get; set; }
         }
 
         private static double RelativeLuminance(System.Windows.Media.Color c)
@@ -287,25 +295,35 @@ namespace ClearCoreApp
             byte accA = 255, accHoverA = 255, accLightA = 255, accBrdA = (byte)(isGlass ? 140 : 165);
             double accTint = 0.0;
 
+            double backdropBlur = 0.0;
+            double borderWidth = 1.0;
+
             if (gs == "transparent")
             {
-                surfA = 115; modalA = 155; sideA = 130; brdA = 115; accA = 80; accHoverA = 120; accLightA = 210; accBrdA = 130;
+                surfA = 72; modalA = 112; sideA = 92; brdA = 115; accA = 80; accHoverA = 120; accLightA = 210; accBrdA = 130;
+                backdropBlur = 0.0;
             }
             else if (gs == "frosted")
             {
-                surfA = 170; modalA = 205; sideA = 185; brdA = 150; accA = 95; accHoverA = 135; accLightA = 215; accBrdA = 140;
+                surfA = 165; modalA = 202; sideA = 182; brdA = 150; accA = 95; accHoverA = 135; accLightA = 215; accBrdA = 140;
+                backdropBlur = 8.0;
             }
             else if (gs == "blurred")
             {
-                surfA = 140; modalA = 185; sideA = 155; brdA = 135; accA = 90; accHoverA = 130; accLightA = 215; accBrdA = 145;
+                surfA = 118; modalA = 158; sideA = 136; brdA = 135; accA = 90; accHoverA = 130; accLightA = 215; accBrdA = 145;
+                backdropBlur = 22.0;
             }
             else if (gs == "liquid")
             {
-                surfA = 135; modalA = 175; sideA = 150; brdA = 185; accA = 115; accHoverA = 155; accLightA = 225; accBrdA = 175; accTint = 0.30;
+                surfA = 105; modalA = 148; sideA = 126; brdA = 185; accA = 115; accHoverA = 155; accLightA = 225; accBrdA = 175; accTint = 0.30;
+                backdropBlur = 10.0;
+                borderWidth = 1.25;
             }
             else if (gs == "liquid3d")
             {
-                surfA = 150; modalA = 195; sideA = 165; brdA = 220; accA = 125; accHoverA = 165; accLightA = 235; accBrdA = 200; accTint = 0.45;
+                surfA = 128; modalA = 172; sideA = 148; brdA = 220; accA = 125; accHoverA = 165; accLightA = 235; accBrdA = 200; accTint = 0.45;
+                backdropBlur = 14.0;
+                borderWidth = 1.8;
             }
 
             if (accTint > 0.0)
@@ -369,6 +387,37 @@ namespace ClearCoreApp
             System.Windows.Media.Color dangerBorder = System.Windows.Media.Color.FromArgb(145, 239, 68, 68);
             System.Windows.Media.Color dangerOnText = System.Windows.Media.Color.FromRgb(255, 255, 255);
 
+            var surfBrush = MakeFrozenBrush(surfCol);
+            var modalBrush = MakeFrozenBrush(modalCol);
+            var sideBrush = MakeFrozenBrush(sideCol);
+            var brdBrush = MakeFrozenBrush(brdCol);
+
+            System.Windows.Media.Brush glassSurfBrush = surfBrush;
+            System.Windows.Media.Brush glassModalBrush = modalBrush;
+            System.Windows.Media.Brush glassSideBrush = sideBrush;
+            System.Windows.Media.Brush glassBrdBrush = brdBrush;
+
+            if (gs == "frosted")
+            {
+                glassSurfBrush = MakeFrostedGlassBrush(surfCol, isLight);
+                glassModalBrush = MakeFrostedGlassBrush(modalCol, isLight);
+                glassSideBrush = MakeFrostedGlassBrush(sideCol, isLight);
+            }
+            else if (gs == "liquid")
+            {
+                glassSurfBrush = MakeLiquidGlassBrush(surfCol, accent, isLight, false);
+                glassModalBrush = MakeLiquidGlassBrush(modalCol, accent, isLight, false);
+                glassSideBrush = MakeLiquidGlassBrush(sideCol, accent, isLight, false);
+                glassBrdBrush = MakeSpecularBorderBrush(brdCol, accent, isLight, false);
+            }
+            else if (gs == "liquid3d")
+            {
+                glassSurfBrush = MakeLiquidGlassBrush(surfCol, accent, isLight, true);
+                glassModalBrush = MakeLiquidGlassBrush(modalCol, accent, isLight, true);
+                glassSideBrush = MakeLiquidGlassBrush(sideCol, accent, isLight, true);
+                glassBrdBrush = MakeSpecularBorderBrush(brdCol, accent, isLight, true);
+            }
+
             return new ThemePalette
             {
                 IsLight = isLight,
@@ -400,12 +449,12 @@ namespace ClearCoreApp
                 DangerOnText = dangerOnText,
 
                 WindowBgBrush = MakeFrozenBrush(bg),
-                SurfaceBgBrush = MakeFrozenBrush(surfCol),
-                ModalBgBrush = MakeFrozenBrush(modalCol),
-                SidebarBgBrush = MakeFrozenBrush(sideCol),
+                SurfaceBgBrush = surfBrush,
+                ModalBgBrush = modalBrush,
+                SidebarBgBrush = sideBrush,
                 ControlBgBrush = MakeFrozenBrush(ctrlCol),
                 ControlHoverBgBrush = MakeFrozenBrush(hoverCol),
-                BorderBrush = MakeFrozenBrush(brdCol),
+                BorderBrush = brdBrush,
                 TrackBrush = MakeFrozenBrush(trackCol),
                 TooltipBgBrush = MakeFrozenBrush(tipCol),
 
@@ -424,8 +473,112 @@ namespace ClearCoreApp
                 DangerHoverBrush = MakeFrozenBrush(dangerHover),
                 DangerSoftBrush = MakeFrozenBrush(dangerSoft),
                 DangerBorderBrush = MakeFrozenBrush(dangerBorder),
-                DangerOnTextBrush = MakeFrozenBrush(dangerOnText)
+                DangerOnTextBrush = MakeFrozenBrush(dangerOnText),
+
+                GlassStyle = gs,
+                GlassBackdropBlurRadius = backdropBlur,
+                GlassBorderThickness = new System.Windows.Thickness(borderWidth),
+                GlassSurfaceBrush = glassSurfBrush,
+                GlassModalBrush = glassModalBrush,
+                GlassSidebarBrush = glassSideBrush,
+                GlassBorderBrush = glassBrdBrush
             };
+        }
+
+        private static System.Windows.Media.LinearGradientBrush MakeFrostedGlassBrush(System.Windows.Media.Color baseCol, bool isLight)
+        {
+            byte sheenA = (byte)Math.Min(255, baseCol.A + (isLight ? 35 : 26));
+            var topCol = System.Windows.Media.Color.FromArgb(
+                sheenA,
+                (byte)Math.Min(255, baseCol.R + (isLight ? 12 : 22)),
+                (byte)Math.Min(255, baseCol.G + (isLight ? 12 : 24)),
+                (byte)Math.Min(255, baseCol.B + (isLight ? 14 : 28)));
+            var b = new System.Windows.Media.LinearGradientBrush
+            {
+                StartPoint = new System.Windows.Point(0, 0),
+                EndPoint = new System.Windows.Point(1, 1)
+            };
+            b.GradientStops.Add(new System.Windows.Media.GradientStop(topCol, 0.0));
+            b.GradientStops.Add(new System.Windows.Media.GradientStop(baseCol, 1.0));
+            b.Freeze();
+            return b;
+        }
+
+        private static System.Windows.Media.LinearGradientBrush MakeLiquidGlassBrush(
+            System.Windows.Media.Color baseCol,
+            System.Windows.Media.Color accent,
+            bool isLight,
+            bool is3D)
+        {
+            byte topHighlightA = (byte)Math.Min(255, baseCol.A + (is3D ? 48 : 34));
+            var highlightCol = System.Windows.Media.Color.FromArgb(
+                topHighlightA,
+                (byte)Math.Min(255, baseCol.R + (isLight ? 24 : 46)),
+                (byte)Math.Min(255, baseCol.G + (isLight ? 24 : 48)),
+                (byte)Math.Min(255, baseCol.B + (isLight ? 26 : 54)));
+
+            var midCol = System.Windows.Media.Color.FromArgb(
+                baseCol.A,
+                (byte)Math.Round(baseCol.R * 0.90 + accent.R * 0.10),
+                (byte)Math.Round(baseCol.G * 0.90 + accent.G * 0.10),
+                (byte)Math.Round(baseCol.B * 0.90 + accent.B * 0.10));
+
+            var bottomCol = is3D
+                ? System.Windows.Media.Color.FromArgb(
+                    (byte)Math.Min(255, baseCol.A + 32),
+                    (byte)Math.Max(0, baseCol.R - (isLight ? 14 : 8)),
+                    (byte)Math.Max(0, baseCol.G - (isLight ? 14 : 8)),
+                    (byte)Math.Max(0, baseCol.B - (isLight ? 12 : 6)))
+                : System.Windows.Media.Color.FromArgb(
+                    (byte)Math.Min(255, baseCol.A + 16),
+                    (byte)Math.Min(255, baseCol.R + 14),
+                    (byte)Math.Min(255, baseCol.G + 14),
+                    (byte)Math.Min(255, baseCol.B + 18));
+
+            var b = new System.Windows.Media.LinearGradientBrush
+            {
+                StartPoint = new System.Windows.Point(0, 0),
+                EndPoint = new System.Windows.Point(1, 1)
+            };
+            b.GradientStops.Add(new System.Windows.Media.GradientStop(highlightCol, 0.0));
+            b.GradientStops.Add(new System.Windows.Media.GradientStop(midCol, 0.42));
+            if (is3D)
+                b.GradientStops.Add(new System.Windows.Media.GradientStop(baseCol, 0.72));
+            b.GradientStops.Add(new System.Windows.Media.GradientStop(bottomCol, 1.0));
+            b.Freeze();
+            return b;
+        }
+
+        private static System.Windows.Media.LinearGradientBrush MakeSpecularBorderBrush(
+            System.Windows.Media.Color brdCol,
+            System.Windows.Media.Color accent,
+            bool isLight,
+            bool is3D)
+        {
+            var topRim = System.Windows.Media.Color.FromArgb(
+                (byte)(is3D ? 235 : 195),
+                255,
+                255,
+                255);
+            var midRim = System.Windows.Media.Color.FromArgb(
+                (byte)(is3D ? 46 : 60),
+                brdCol.R,
+                brdCol.G,
+                brdCol.B);
+            var bottomRim = is3D
+                ? System.Windows.Media.Color.FromArgb(165, (byte)(accent.R / 2 + 40), (byte)(accent.G / 2 + 40), (byte)(accent.B / 2 + 50))
+                : System.Windows.Media.Color.FromArgb(125, accent.R, accent.G, accent.B);
+
+            var b = new System.Windows.Media.LinearGradientBrush
+            {
+                StartPoint = new System.Windows.Point(0, 0),
+                EndPoint = new System.Windows.Point(1, 1)
+            };
+            b.GradientStops.Add(new System.Windows.Media.GradientStop(topRim, 0.0));
+            b.GradientStops.Add(new System.Windows.Media.GradientStop(midRim, 0.48));
+            b.GradientStops.Add(new System.Windows.Media.GradientStop(bottomRim, 1.0));
+            b.Freeze();
+            return b;
         }
 
         public static ThemePalette UpdateDynamicThemeResources(Window win, AppConfig cfg)
@@ -5490,7 +5643,7 @@ namespace ClearCoreApp
 
     public static class UpdateManager
     {
-        public const string CURRENT_VERSION = "1.0.5";
+        public const string CURRENT_VERSION = "1.0.6";
         public const string LATEST_RELEASE_API = "https://api.github.com/repos/CClearHub/ClearCore/releases/latest";
         public const string LATEST_RELEASE_WEB = "https://github.com/CClearHub/ClearCore/releases/latest";
 
