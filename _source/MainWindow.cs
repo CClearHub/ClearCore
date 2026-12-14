@@ -45,6 +45,7 @@ namespace ClearCoreApp
         private Button _btnOpenStorage;
         private Button _tabBtnOther;
         private Button _btnTelegram;
+        private Button _btnGitHub;
 
         // Header controls
         private TextBlock _itemsCountText;
@@ -506,7 +507,7 @@ namespace ClearCoreApp
                 "M19.14,12.94 C19.18,12.64 19.2,12.33 19.2,12 C19.2,11.67 19.18,11.36 19.14,11.06 L21.16,9.48 C21.34,9.34 21.39,9.07 21.28,8.87 L19.36,5.55 C19.24,5.35 18.99,5.27 18.77,5.35 L16.38,6.31 C15.88,5.93 15.35,5.61 14.76,5.37 L14.4,2.83 C14.36,2.6 14.16,2.44 13.92,2.44 L10.08,2.44 C9.84,2.44 9.64,2.6 9.6,2.83 L9.24,5.37 C8.65,5.61 8.12,5.94 7.62,6.31 L5.23,5.35 C5.01,5.27 4.76,5.35 4.64,5.55 L2.72,8.87 C2.6,9.08 2.66,9.34 2.84,9.48 L4.86,11.06 C4.82,11.36 4.8,11.68 4.8,12 C4.8,12.32 4.82,12.64 4.86,12.94 L2.84,14.52 C2.66,14.66 2.61,14.93 2.72,15.13 L4.64,18.45 C4.76,18.65 5.01,18.73 5.23,18.65 L7.62,17.69 C8.12,18.07 8.65,18.39 9.24,18.63 L9.6,21.17 C9.64,21.4 9.84,21.56 10.08,21.56 L13.92,21.56 C14.16,21.56 14.36,21.4 14.4,21.17 L14.76,18.63 C15.35,18.39 15.88,18.06 16.38,17.69 L18.77,18.65 C18.99,18.73 19.24,18.65 19.36,18.45 L21.28,15.13 C21.4,14.92 21.34,14.66 21.16,14.52 L19.14,12.94 Z M12,15.6 C10.01,15.6 8.4,13.99 8.4,12 C8.4,10.01 10.01,8.4 12,8.4 C13.99,8.4 15.6,10.01 15.6,12 C15.6,13.99 13.99,15.6 12,15.6 Z",
                 I18n.T("TabOtherTip"),
                 HorizontalAlignment.Right,
-                new Thickness(0, 0, 78, 0),
+                new Thickness(0, 0, 0, 0),
                 64,
                 false);
             _tabBtnOther.Click += (s, e) => SwitchTab(_activeTab == "OTHER" ? "BACKUP" : "OTHER");
@@ -516,7 +517,7 @@ namespace ClearCoreApp
                 "M10,4 L4,4 C2.9,4 2,4.9 2,6 L2,18 C2,19.1 2.9,20 4,20 L20,20 C21.1,20 22,19.1 22,18 L22,8 C22,6.9 21.1,6 20,6 L12,6 L10,4 Z",
                 I18n.T("BtnOpenStorageTip"),
                 HorizontalAlignment.Right,
-                new Thickness(0, 0, 78, 78),
+                new Thickness(0, 0, 0, 78),
                 64,
                 false);
             _btnOpenStorage.Click += (s, e) =>
@@ -531,7 +532,7 @@ namespace ClearCoreApp
                 "M13,2 L4,14 L11,14 L10,22 L20,10 L13,10 Z",
                 I18n.T("BtnBackupNowTip"),
                 HorizontalAlignment.Right,
-                new Thickness(0, 0, 78, 156),
+                new Thickness(0, 0, 0, 156),
                 64,
                 false);
             _btnBackupNow.Click += (s, e) =>
@@ -540,7 +541,23 @@ namespace ClearCoreApp
                     RunBackupAsync();
             };
 
-            _btnTelegram = CreateTelegramFloatingButton();
+            _btnGitHub = CreateCrystalLinkFloatingButton(
+                "GITHUB",
+                "github.png",
+                "BtnGitHubTip",
+                "https://github.com/CClearHub",
+                new Thickness(0, 0, 0, 14),
+                0.0,
+                new Thickness(0, -2, 6, 0));
+
+            _btnTelegram = CreateCrystalLinkFloatingButton(
+                "TELEGRAM",
+                "telegram.png",
+                "BtnTelegramTip",
+                "https://t.me/clear_hub",
+                new Thickness(0),
+                2.3,
+                new Thickness(0, 4, -2, 0));
 
             _tabBtnRestore = CreateFloatingCircleButton(
                 "RESTORE",
@@ -581,40 +598,59 @@ namespace ClearCoreApp
             Content = mainGrid;
         }
 
-        private Button CreateTelegramFloatingButton()
+        private Button CreateCrystalLinkFloatingButton(
+            string tag,
+            string resourceName,
+            string toolTipKey,
+            string targetUrl,
+            Thickness margin,
+            double delaySeconds,
+            Thickness sparkleMargin)
         {
             var btn = new Button
             {
-                Tag = "TELEGRAM",
+                Tag = tag,
                 Width = 64,
                 Height = 64,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(0, 0, 2, -6),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = margin,
                 Cursor = Cursors.Hand,
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
-                ToolTip = I18n.T("BtnTelegramTip"),
+                ToolTip = I18n.T(toolTipKey),
                 RenderTransformOrigin = new Point(0.5, 0.5),
                 RenderTransform = new ScaleTransform(1.0, 1.0)
             };
             ToolTipService.SetInitialShowDelay(btn, 180);
             ToolTipService.SetShowDuration(btn, 12000);
-            ToolTipService.SetPlacement(btn, System.Windows.Controls.Primitives.PlacementMode.Left);
-            ToolTipService.SetHorizontalOffset(btn, -8);
+            ToolTipService.SetPlacement(btn, System.Windows.Controls.Primitives.PlacementMode.Right);
+            ToolTipService.SetHorizontalOffset(btn, 8);
 
             var root = new Grid
             {
                 Width = 64,
                 Height = 64,
-                Background = Brushes.Transparent,
+                Background = null,
                 ClipToBounds = false
             };
+
+            // Centered circular hit-test zone covering the crystal icon cleanly to its edges
+            var hitCircle = new System.Windows.Shapes.Ellipse
+            {
+                Width = 60,
+                Height = 60,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Fill = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
+                IsHitTestVisible = true
+            };
+            root.Children.Add(hitCircle);
 
             System.Windows.Media.Imaging.BitmapImage bmp = null;
             try
             {
-                using (var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("telegram.png"))
+                using (var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
                 {
                     if (stream != null)
                     {
@@ -647,21 +683,22 @@ namespace ClearCoreApp
                     Height = 64,
                     Stretch = Stretch.Uniform,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    IsHitTestVisible = false
                 };
                 RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
                 root.Children.Add(img);
 
-                // White glass shimmer masked strictly to the paper plane's alpha channel
-                var shimmerTranslate = new TranslateTransform(-70, 0);
+                // White glass wave sweeping bottom-left -> top-right, masked strictly to the crystal icon's alpha
+                var shimmerTranslate = new TranslateTransform(-64, 64);
                 var shimmerBrush = new LinearGradientBrush
                 {
-                    StartPoint = new Point(0, 0),
-                    EndPoint = new Point(1, 0.45),
+                    StartPoint = new Point(0, 1),
+                    EndPoint = new Point(1, 0),
                     Transform = shimmerTranslate
                 };
                 shimmerBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.28));
-                shimmerBrush.GradientStops.Add(new GradientStop(Color.FromArgb(190, 255, 255, 255), 0.50));
+                shimmerBrush.GradientStops.Add(new GradientStop(Color.FromArgb(242, 255, 255, 255), 0.50));
                 shimmerBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.72));
 
                 var shimmerRect = new System.Windows.Shapes.Rectangle
@@ -674,18 +711,18 @@ namespace ClearCoreApp
                 };
                 root.Children.Add(shimmerRect);
 
-                // Glass sparkle burst at the wing/nose tip at the end of each shimmer pass
+                // Glass sparkle burst at the end of each shimmer pass
                 var sparkleScale = new ScaleTransform(0.2, 0.2);
                 var sparkle = new System.Windows.Shapes.Path
                 {
                     Data = Geometry.Parse("M 8,0 L 9.8,6.2 L 16,8 L 9.8,9.8 L 8,16 L 6.2,9.8 L 0,8 L 6.2,6.2 Z"),
-                    Fill = new SolidColorBrush(Color.FromArgb(245, 255, 255, 255)),
-                    Width = 14,
-                    Height = 14,
+                    Fill = Brushes.White,
+                    Width = 16,
+                    Height = 16,
                     Stretch = Stretch.Uniform,
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(0, 9, 8, 0),
+                    Margin = sparkleMargin,
                     Opacity = 0,
                     IsHitTestVisible = false,
                     RenderTransformOrigin = new Point(0.5, 0.5),
@@ -693,35 +730,52 @@ namespace ClearCoreApp
                 };
                 root.Children.Add(sparkle);
 
-                var shimmerAnim = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames
+                var beginDelay = TimeSpan.FromSeconds(Math.Max(0.0, delaySeconds));
+                var sweepEase = new System.Windows.Media.Animation.KeySpline(0.25, 0.1, 0.25, 1);
+
+                var shimmerAnimX = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames
                 {
+                    BeginTime = beginDelay,
                     RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
                     Duration = new Duration(TimeSpan.FromSeconds(4.6))
                 };
-                shimmerAnim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(-70, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.Zero)));
-                shimmerAnim.KeyFrames.Add(new System.Windows.Media.Animation.SplineDoubleKeyFrame(70, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.15)), new System.Windows.Media.Animation.KeySpline(0.25, 0.1, 0.25, 1)));
-                shimmerAnim.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(-70, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(4.6))));
-                shimmerTranslate.BeginAnimation(TranslateTransform.XProperty, shimmerAnim);
+                shimmerAnimX.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(-64, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.Zero)));
+                shimmerAnimX.KeyFrames.Add(new System.Windows.Media.Animation.SplineDoubleKeyFrame(64, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.15)), sweepEase));
+                shimmerAnimX.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(-64, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(4.6))));
+                shimmerTranslate.BeginAnimation(TranslateTransform.XProperty, shimmerAnimX);
+
+                var shimmerAnimY = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames
+                {
+                    BeginTime = beginDelay,
+                    RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
+                    Duration = new Duration(TimeSpan.FromSeconds(4.6))
+                };
+                shimmerAnimY.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(64, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.Zero)));
+                shimmerAnimY.KeyFrames.Add(new System.Windows.Media.Animation.SplineDoubleKeyFrame(-64, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.15)), sweepEase));
+                shimmerAnimY.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(64, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(4.6))));
+                shimmerTranslate.BeginAnimation(TranslateTransform.YProperty, shimmerAnimY);
 
                 var sparkleOpacity = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames
                 {
+                    BeginTime = beginDelay,
                     RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
                     Duration = new Duration(TimeSpan.FromSeconds(4.6))
                 };
                 sparkleOpacity.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.Zero)));
-                sparkleOpacity.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.95))));
-                sparkleOpacity.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(1.0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.18))));
-                sparkleOpacity.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(0.0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.65))));
+                sparkleOpacity.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.80))));
+                sparkleOpacity.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(1.0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.04))));
+                sparkleOpacity.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(0.0, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.50))));
                 sparkle.BeginAnimation(UIElement.OpacityProperty, sparkleOpacity);
 
                 var sparkleScaleAnim = new System.Windows.Media.Animation.DoubleAnimationUsingKeyFrames
                 {
+                    BeginTime = beginDelay,
                     RepeatBehavior = System.Windows.Media.Animation.RepeatBehavior.Forever,
                     Duration = new Duration(TimeSpan.FromSeconds(4.6))
                 };
-                sparkleScaleAnim.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(0.2, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.95))));
-                sparkleScaleAnim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(1.15, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.18))));
-                sparkleScaleAnim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(0.2, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.65))));
+                sparkleScaleAnim.KeyFrames.Add(new System.Windows.Media.Animation.DiscreteDoubleKeyFrame(0.2, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(0.80))));
+                sparkleScaleAnim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(1.2, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.04))));
+                sparkleScaleAnim.KeyFrames.Add(new System.Windows.Media.Animation.LinearDoubleKeyFrame(0.2, System.Windows.Media.Animation.KeyTime.FromTimeSpan(TimeSpan.FromSeconds(1.50))));
                 sparkleScale.BeginAnimation(ScaleTransform.ScaleXProperty, sparkleScaleAnim);
                 sparkleScale.BeginAnimation(ScaleTransform.ScaleYProperty, sparkleScaleAnim);
             }
@@ -760,7 +814,7 @@ namespace ClearCoreApp
             {
                 try
                 {
-                    Process.Start(new ProcessStartInfo("https://t.me/clear_hub") { UseShellExecute = true });
+                    Process.Start(new ProcessStartInfo(targetUrl) { UseShellExecute = true });
                 }
                 catch { }
             };
@@ -1377,11 +1431,24 @@ namespace ClearCoreApp
 
             SizeChanged += (s, e) =>
             {
-                double avail = e.NewSize.Width - 32 - 64 - 16 - 16 - 142;
+                double avail = e.NewSize.Width - 32 - 64 - 16 - 16 - 64;
                 centerCol.Width = new GridLength(Math.Max(360, Math.Min(820, avail)));
             };
 
-            // Left Column: Restore button directly to the left of the cards column
+            // Left Column: GitHub & Telegram stacked at top-left next to the cards, Restore at bottom
+            var leftTopLinksHost = new StackPanel
+            {
+                Orientation = Orientation.Vertical,
+                VerticalAlignment = VerticalAlignment.Top,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 118, 16, 0),
+                Background = null
+            };
+            leftTopLinksHost.Children.Add(_btnGitHub);
+            leftTopLinksHost.Children.Add(_btnTelegram);
+            Grid.SetColumn(leftTopLinksHost, 0);
+            _backupView.Children.Add(leftTopLinksHost);
+
             var leftFabHost = new Grid
             {
                 VerticalAlignment = VerticalAlignment.Bottom,
@@ -1496,7 +1563,6 @@ namespace ClearCoreApp
             rightFabHost.Children.Add(_tabBtnOther);
             rightFabHost.Children.Add(_btnOpenStorage);
             rightFabHost.Children.Add(_btnBackupNow);
-            rightFabHost.Children.Add(_btnTelegram);
             Grid.SetColumn(rightFabHost, 2);
             _backupView.Children.Add(rightFabHost);
         }
@@ -4173,6 +4239,7 @@ namespace ClearCoreApp
             if (_tabBtnScanner != null) _tabBtnScanner.ToolTip = I18n.T("TabScannerTip");
             if (_tabBtnOther != null) _tabBtnOther.ToolTip = I18n.T("TabOtherTip");
             if (_btnTelegram != null) _btnTelegram.ToolTip = I18n.T("BtnTelegramTip");
+            if (_btnGitHub != null) _btnGitHub.ToolTip = I18n.T("BtnGitHubTip");
 
             foreach (var pair in _locTextBlocks)
             {

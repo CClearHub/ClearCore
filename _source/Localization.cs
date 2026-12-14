@@ -39,6 +39,7 @@ namespace ClearCoreApp
                     { "TabRestoreTip", "Восстановить сохранения игр и настройки программ из резервной копии" },
                     { "BtnOpenStorageTip", "Открыть папку на диске, где хранятся созданные бэкапы и архивы" },
                     { "BtnTelegramTip", "Telegram — ClearHub\nОбновление ClearCore — Полезные программы и общение" },
+                    { "BtnGitHubTip", "GitHub — ClearHub\nИсходный код и релизы ClearCore • github.com/CClearHub" },
                     { "TabOtherTip", "Параметры приложения, расписание, облако и фильтры" },
                     { "TrackedItemsHeader", "Ваши игры и программы:" },
 
@@ -75,7 +76,7 @@ namespace ClearCoreApp
                     { "ThemeLight", "Светлая (Light)" },
                     { "AutoCheckUpdates", "Проверять обновления программы при каждом запуске" },
                     { "BtnCheckUpdates", "Проверить сейчас" },
-                    { "ChkBgAnim", "Анимированный интерактивный фон (Оригами-созвездие)" },
+                    { "ChkBgAnim", "Анимированный фон" },
 
                     { "SectionScanning", "Поиск игр и сохранений (Сканирование):" },
                     { "OverrideMaxThreads", "Ограничить количество потоков процессора (перезапуск)" },
@@ -166,7 +167,7 @@ namespace ClearCoreApp
                     { "InfoRedirectsDesc", "Правила подмены путей для удобного переноса сохранений между разными компьютерами, если на новом ПК игра установлена по другому адресу или на другой диск." },
 
                     // Checkbox Tooltips (RU)
-                    { "ChkBgAnimDesc", "Плавная интерактивная анимация созвездия с оригами-гранями на фоне (в стиле Nova). Точки притягиваются курсором мыши и отскакивают от краёв. Оптимизировано для минимальной нагрузки (менее 1% CPU)." },
+                    { "ChkBgAnimDesc", "Плавный интерактивный фон с эффектом жидкого стекла и световых волн" },
                     { "AutoCheckUpdatesDesc", "При запуске программы автоматически проверять наличие новых версий ClearCore на GitHub и уведомлять о доступных обновлениях." },
                     { "OverrideMaxThreadsDesc", "Позволяет вручную ограничить или увеличить количество параллельных потоков процессора для сканирования и бэкапа (для применения требуется перезапуск программы)." },
                     { "ExcludeScreenshotsDesc", "Не включать в резервные копии пользовательские скриншоты игр, созданные встроенными средствами магазинов (Steam, Epic и др.), экономя место на диске." },
@@ -226,7 +227,7 @@ namespace ClearCoreApp
                     { "ColorPickerSubtitle", "Выберите оттенок или введите HEX-код" },
                     { "BtnApplyColor", "Применить" },
                     { "BtnCancel", "Отмена" },
-                    { "AnimatedBgLabel", "Анимированный фон (Оригами-созвездие)" },
+                    { "AnimatedBgLabel", "Анимированный фон" },
                     { "WallpaperTitle", "Обои" },
                     { "BadgeNew", "Новое" },
                     { "BtnChooseWallpaper", "Выбрать" },
@@ -282,6 +283,7 @@ namespace ClearCoreApp
                     { "TabRestoreTip", "Restore game saves, configs, and registry from backups" },
                     { "BtnOpenStorageTip", "Open backup storage folder in Windows Explorer" },
                     { "BtnTelegramTip", "Telegram — ClearHub\nClearCore Updates — Useful Apps & Community" },
+                    { "BtnGitHubTip", "GitHub — ClearHub\nSource code & ClearCore releases • github.com/CClearHub" },
                     { "TabOtherTip", "Application settings: archives, autostart, cloud sync, exclusions, and roots" },
                     { "TrackedItemsHeader", "Your tracked games and apps:" },
 
@@ -318,7 +320,7 @@ namespace ClearCoreApp
                     { "ThemeLight", "Light" },
                     { "AutoCheckUpdates", "Check for updates on every application launch" },
                     { "BtnCheckUpdates", "Check Now" },
-                    { "ChkBgAnim", "Interactive animated background (Origami constellation)" },
+                    { "ChkBgAnim", "Animated background" },
 
                     { "SectionScanning", "Game & Save Detection (Scanning):" },
                     { "OverrideMaxThreads", "Limit CPU scanning threads (requires restart)" },
@@ -409,7 +411,7 @@ namespace ClearCoreApp
                     { "InfoRedirectsDesc", "Path redirection rules for transferring saves between different computers when the game is installed in a different location or drive." },
 
                     // Checkbox Tooltips (EN)
-                    { "ChkBgAnimDesc", "Smooth interactive drifting constellation with translucent origami facets on the background (Nova style). Reacts to mouse movements and clicks. Highly optimized (< 1% CPU)." },
+                    { "ChkBgAnimDesc", "Smooth interactive liquid-glass background with flowing caustic light waves" },
                     { "AutoCheckUpdatesDesc", "Automatically check for newer ClearCore releases on GitHub at application launch and notify if an update is available." },
                     { "OverrideMaxThreadsDesc", "Allows manually overriding the number of CPU threads used for parallel game scanning and backup (requires application restart)." },
                     { "ExcludeScreenshotsDesc", "Do not include launcher-specific screenshots (Steam, Epic, etc.) in backups to save disk storage." },
@@ -469,7 +471,7 @@ namespace ClearCoreApp
                     { "ColorPickerSubtitle", "Pick a shade or enter a HEX code" },
                     { "BtnApplyColor", "Apply" },
                     { "BtnCancel", "Cancel" },
-                    { "AnimatedBgLabel", "Animated background (Origami constellation)" },
+                    { "AnimatedBgLabel", "Animated background" },
                     { "WallpaperTitle", "Wallpaper" },
                     { "BadgeNew", "New" },
                     { "BtnChooseWallpaper", "Choose" },

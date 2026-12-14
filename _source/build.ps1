@@ -46,6 +46,10 @@ $tgPath = Join-Path $srcDir "telegram.png"
 if (Test-Path $tgPath) {
     $resFlags += "/resource:$tgPath,telegram.png"
 }
+$ghPath = Join-Path $srcDir "github.png"
+if (Test-Path $ghPath) {
+    $resFlags += "/resource:$ghPath,github.png"
+}
 
 $srcs = (Get-ChildItem -Path $srcDir -Filter "*.cs" | Where-Object { $_.Name -notmatch "IconGen|CornerMeasure|Test" } | ForEach-Object { $_.FullName })
 

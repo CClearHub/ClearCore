@@ -5490,9 +5490,9 @@ namespace ClearCoreApp
 
     public static class UpdateManager
     {
-        public const string CURRENT_VERSION = "1.0.3";
-        public const string LATEST_RELEASE_API = "https://api.github.com/repos/reonsyy/ClearCore/releases/latest";
-        public const string LATEST_RELEASE_WEB = "https://github.com/reonsyy/ClearCore/releases/latest";
+        public const string CURRENT_VERSION = "1.0.4";
+        public const string LATEST_RELEASE_API = "https://api.github.com/repos/CClearHub/ClearCore/releases/latest";
+        public const string LATEST_RELEASE_WEB = "https://github.com/CClearHub/ClearCore/releases/latest";
 
         public static AppUpdateInfo CheckForUpdates()
         {
@@ -5586,7 +5586,7 @@ namespace ClearCoreApp
                             {
                                 remoteTag = tagPart;
                                 releaseUrl = finalUrl;
-                                downloadUrl = "https://github.com/reonsyy/ClearCore/releases/download/" + tagPart + "/ClearCore.exe";
+                                downloadUrl = "https://github.com/CClearHub/ClearCore/releases/download/" + tagPart + "/ClearCore.exe";
                                 res.ErrorMessage = null;
                             }
                         }
