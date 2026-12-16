@@ -1343,11 +1343,13 @@ namespace ClearCoreApp
         public List<string> registryKeys { get; set; }
         public string lastBackup { get; set; }
         public long lastSize { get; set; }
+        public List<string> cloudStores { get; set; }
 
         public BackupItem()
         {
             paths = new List<string>();
             registryKeys = new List<string>();
+            cloudStores = new List<string>();
             enabled = true;
         }
     }
@@ -1360,6 +1362,7 @@ namespace ClearCoreApp
         public int fileCount { get; set; }
         public List<string> paths { get; set; }
         public List<string> registryKeys { get; set; }
+        public List<string> cloudStores { get; set; }
         public bool alreadyAdded { get; set; }
         public bool isSelected { get; set; }
 
@@ -1367,6 +1370,7 @@ namespace ClearCoreApp
         {
             paths = new List<string>();
             registryKeys = new List<string>();
+            cloudStores = new List<string>();
             isSelected = true;
         }
     }
@@ -1483,8 +1487,8 @@ namespace ClearCoreApp
             maxZipArchivesToKeep = 7;
             differentialLimit = 0;
             backupFormat = "both";
-            autoOnStartup = true;
-            autoOnShutdown = true;
+            autoOnStartup = false;
+            autoOnShutdown = false;
             autoCheckUpdates = true;
             onlyConstructive = true;
             lightModsMode = false;
@@ -1587,6 +1591,284 @@ namespace ClearCoreApp
             return AppDomain.CurrentDomain.BaseDirectory;
         }
 
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr pszPath);
+
+        private static readonly Guid FOLDERID_Documents = new Guid("FDD39AD0-238F-46F9-ADB4-6C85480369C7");
+        private static readonly Guid FOLDERID_SavedGames = new Guid("4C5C32FF-BB9D-43B0-B5B4-2D72E54EAAA4");
+        private static readonly Guid FOLDERID_LocalAppDataLow = new Guid("A520A1A4-1780-4FF6-BD18-167343C5AF16");
+        private static readonly Guid FOLDERID_Public = new Guid("DFDF76A2-C82A-4D63-906A-5644AC457385");
+
+        private sealed class TimeoutWebClient : WebClient
+        {
+            private readonly int _timeoutMs;
+            public TimeoutWebClient(int timeoutMs)
+            {
+                _timeoutMs = timeoutMs > 0 ? timeoutMs : 15000;
+            }
+            protected override WebRequest GetWebRequest(Uri address)
+            {
+                WebRequest req = base.GetWebRequest(address);
+                if (req != null)
+                {
+                    req.Timeout = _timeoutMs;
+                    var http = req as HttpWebRequest;
+                    if (http != null)
+                    {
+                        http.ReadWriteTimeout = _timeoutMs;
+                        http.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+                    }
+                }
+                return req;
+            }
+        }
+
+        private static string GetKnownFolderPath(Guid folderId, string fallback)
+        {
+            IntPtr ptr = IntPtr.Zero;
+            try
+            {
+                int hr = SHGetKnownFolderPath(folderId, 0, IntPtr.Zero, out ptr);
+                if (hr == 0 && ptr != IntPtr.Zero)
+                {
+                    string path = Marshal.PtrToStringUni(ptr);
+                    if (!string.IsNullOrWhiteSpace(path))
+                        return path.TrimEnd('\\', '/');
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Предупреждение SHGetKnownFolderPath (" + folderId + "): " + ex.Message);
+            }
+            finally
+            {
+                if (ptr != IntPtr.Zero)
+                {
+                    try { Marshal.FreeCoTaskMem(ptr); }
+                    catch (Exception fex) { Log("Ошибка FreeCoTaskMem: " + fex.Message); }
+                }
+            }
+            return (fallback ?? "").TrimEnd('\\', '/');
+        }
+
+        public static string GetKnownDocumentsPath()
+        {
+            string fallback = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            return GetKnownFolderPath(FOLDERID_Documents, fallback);
+        }
+
+        public static string GetKnownSavedGamesPath()
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string fallback = string.IsNullOrEmpty(home) ? "" : Path.Combine(home, "Saved Games");
+            return GetKnownFolderPath(FOLDERID_SavedGames, fallback);
+        }
+
+        public static string GetKnownLocalAppDataLowPath()
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string fallback = string.IsNullOrEmpty(home) ? "" : Path.Combine(home, "AppData", "LocalLow");
+            return GetKnownFolderPath(FOLDERID_LocalAppDataLow, fallback);
+        }
+
+        public static string GetKnownPublicPath()
+        {
+            string fallback = Environment.GetEnvironmentVariable("PUBLIC") ?? @"C:\Users\Public";
+            return GetKnownFolderPath(FOLDERID_Public, fallback);
+        }
+
+        public static string GetSteamInstallPath()
+        {
+            string steamPath = null;
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam"))
+                {
+                    if (key != null) steamPath = key.GetValue("SteamPath") as string;
+                }
+                if (string.IsNullOrEmpty(steamPath))
+                {
+                    using (var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Valve\Steam"))
+                    {
+                        if (key != null) steamPath = key.GetValue("InstallPath") as string;
+                    }
+                }
+                if (string.IsNullOrEmpty(steamPath))
+                {
+                    using (var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Valve\Steam"))
+                    {
+                        if (key != null) steamPath = key.GetValue("InstallPath") as string;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка чтения пути Steam из реестра: " + ex.Message);
+            }
+
+            if (!string.IsNullOrEmpty(steamPath))
+            {
+                steamPath = steamPath.Replace('/', '\\').TrimEnd('\\');
+                if (Directory.Exists(steamPath)) return steamPath;
+            }
+
+            string p86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            if (!string.IsNullOrEmpty(p86))
+            {
+                string cand = Path.Combine(p86, "Steam");
+                if (Directory.Exists(cand)) return cand;
+            }
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrEmpty(pf))
+            {
+                string cand = Path.Combine(pf, "Steam");
+                if (Directory.Exists(cand)) return cand;
+            }
+            return null;
+        }
+
+        public static string GetActiveSteamUserId(string steamPath)
+        {
+            if (string.IsNullOrEmpty(steamPath)) steamPath = GetSteamInstallPath();
+            if (string.IsNullOrEmpty(steamPath)) return null;
+            try
+            {
+                string userdataDir = Path.Combine(steamPath, "userdata");
+                if (!Directory.Exists(userdataDir)) return null;
+                string bestId = null;
+                DateTime bestTime = DateTime.MinValue;
+                foreach (var dir in Directory.GetDirectories(userdataDir))
+                {
+                    string name = Path.GetFileName(dir);
+                    if (string.IsNullOrEmpty(name) || name == "0" || name.Equals("anonymous", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    bool allDigits = true;
+                    for (int i = 0; i < name.Length; i++)
+                    {
+                        if (!char.IsDigit(name[i])) { allDigits = false; break; }
+                    }
+                    if (!allDigits) continue;
+                    DateTime wt = Directory.GetLastWriteTimeUtc(dir);
+                    if (bestId == null || wt > bestTime)
+                    {
+                        bestId = name;
+                        bestTime = wt;
+                    }
+                }
+                return bestId;
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка определения активного SteamID3: " + ex.Message);
+                return null;
+            }
+        }
+
+        public static bool IsDirectoryWritable(string dirPath, out string error)
+        {
+            error = "";
+            if (string.IsNullOrWhiteSpace(dirPath))
+            {
+                error = I18n.CurrentLanguage == "en" ? "Path is empty." : "Путь не указан.";
+                return false;
+            }
+
+            string probeFile = null;
+            try
+            {
+                string full = Path.GetFullPath(dirPath);
+                if (!Directory.Exists(full))
+                    Directory.CreateDirectory(full);
+
+                probeFile = Path.Combine(full, ".clearcore_write_test_" + Guid.NewGuid().ToString("N"));
+                File.WriteAllText(probeFile, "ok", Encoding.ASCII);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            finally
+            {
+                if (!string.IsNullOrEmpty(probeFile))
+                {
+                    try { if (File.Exists(probeFile)) File.Delete(probeFile); }
+                    catch (Exception dex) { Log("Не удалось удалить тестовый файл записи: " + dex.Message); }
+                }
+            }
+        }
+
+        public static bool TryGetFreeDiskSpace(string dirPath, out long freeBytes)
+        {
+            freeBytes = -1;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(dirPath)) return false;
+                string root = Path.GetPathRoot(Path.GetFullPath(dirPath));
+                if (string.IsNullOrEmpty(root)) return false;
+                var di = new DriveInfo(root);
+                if (!di.IsReady) return false;
+                freeBytes = di.AvailableFreeSpace;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка проверки свободного места на диске: " + ex.Message);
+                return false;
+            }
+        }
+
+        private static bool HasPathPrefix(string fullPath, string prefix)
+        {
+            if (string.IsNullOrEmpty(fullPath) || string.IsNullOrEmpty(prefix)) return false;
+            string pNorm = fullPath.Replace('/', '\\').TrimEnd('\\');
+            string preNorm = prefix.Replace('/', '\\').TrimEnd('\\');
+            if (string.IsNullOrEmpty(preNorm)) return false;
+            return pNorm.Equals(preNorm, StringComparison.OrdinalIgnoreCase) ||
+                   pNorm.StartsWith(preNorm + "\\", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public static string ExpandPortablePath(string rawPath)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) return rawPath;
+            string p = rawPath.Trim();
+
+            p = ReplaceCaseInsensitive(p, "%SAVEDGAMES%", GetKnownSavedGamesPath());
+            p = ReplaceCaseInsensitive(p, "%DOCUMENTS%", GetKnownDocumentsPath());
+            p = ReplaceCaseInsensitive(p, "%LOCALAPPDATALOW%", GetKnownLocalAppDataLowPath());
+            p = ReplaceCaseInsensitive(p, "%LOCALAPPDATA%Low", GetKnownLocalAppDataLowPath());
+            p = ReplaceCaseInsensitive(p, "%PUBLIC%", GetKnownPublicPath());
+
+            string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (!string.IsNullOrEmpty(progData))
+                p = ReplaceCaseInsensitive(p, "%PROGRAMDATA%", progData);
+
+            if (p.IndexOf("%STEAM_USERDATA%", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                string stPath = GetSteamInstallPath();
+                if (!string.IsNullOrEmpty(stPath))
+                    p = ReplaceCaseInsensitive(p, "%STEAM_USERDATA%", Path.Combine(stPath, "userdata"));
+            }
+
+            if (p.IndexOf("<steam-id>", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                string activeUid = GetActiveSteamUserId(null);
+                if (!string.IsNullOrEmpty(activeUid))
+                    p = ReplaceCaseInsensitive(p, "<steam-id>", activeUid);
+            }
+
+            try
+            {
+                return Environment.ExpandEnvironmentVariables(p);
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка разворачивания переменных среды (" + rawPath + "): " + ex.Message);
+                return p;
+            }
+        }
+
         public static string GetStorageRoot(AppConfig cfg)
         {
             if (string.IsNullOrEmpty(AppDir) || !File.Exists(Path.Combine(AppDir, "config.json")))
@@ -1597,7 +1879,7 @@ namespace ClearCoreApp
             }
             string p = cfg != null ? cfg.backupFolder : null;
             if (string.IsNullOrWhiteSpace(p)) return Path.Combine(AppDir, "Storage");
-            string exp = Environment.ExpandEnvironmentVariables(p.Trim());
+            string exp = ExpandPortablePath(p.Trim());
             if (!Path.IsPathRooted(exp)) return Path.GetFullPath(Path.Combine(AppDir, exp));
             return exp;
         }
@@ -1631,6 +1913,7 @@ namespace ClearCoreApp
                 {
                     string json = File.ReadAllText(ConfigPath, Encoding.UTF8);
                     var js = new JavaScriptSerializer();
+                    js.MaxJsonLength = int.MaxValue;
                     var cfg = js.Deserialize<AppConfig>(json);
                     if (cfg != null && cfg.items != null)
                     {
@@ -1638,6 +1921,7 @@ namespace ClearCoreApp
                         {
                             if (it.paths == null) it.paths = new List<string>();
                             if (it.registryKeys == null) it.registryKeys = new List<string>();
+                            if (it.cloudStores == null) it.cloudStores = new List<string>();
                         }
 
                         // Smart portable storage folder: relative "Storage" or empty always points to local Storage folder
@@ -1682,10 +1966,22 @@ namespace ClearCoreApp
                         cfg.wallpaperSettingsOpacity = Math.Max(0, Math.Min(100, cfg.wallpaperSettingsOpacity));
                         cfg.wallpaperBlur = Math.Max(0, Math.Min(30, cfg.wallpaperBlur));
                         if (!json.Contains("\"wallpaperSmoothFade\"")) cfg.wallpaperSmoothFade = true;
-                        if (string.IsNullOrEmpty(cfg.backupFormat)) cfg.backupFormat = "both";
+                        if (json.Contains("\"backupFormat\"") && !string.IsNullOrEmpty(cfg.backupFormat))
+                        {
+                            string bf = cfg.backupFormat.Trim().ToLowerInvariant();
+                            if (bf != "simple" && bf != "zip" && bf != "both") bf = "both";
+                            cfg.backupFormat = bf;
+                            cfg.createZipArchive = (bf != "simple");
+                        }
+                        else
+                        {
+                            cfg.backupFormat = cfg.createZipArchive ? "both" : "simple";
+                        }
+                        cfg.maxZipArchivesToKeep = Math.Max(1, Math.Min(30, cfg.maxZipArchivesToKeep));
+                        cfg.differentialLimit = Math.Max(0, Math.Min(10, cfg.differentialLimit));
                         if (string.IsNullOrEmpty(cfg.manifestUrl) || cfg.manifestUrl.IndexOf("reonsyy/Savero", StringComparison.OrdinalIgnoreCase) >= 0)
                             cfg.manifestUrl = DEFAULT_MANIFEST_URL;
-                        if (cfg.roots == null || cfg.roots.Count == 0)
+                        if (cfg.roots == null || (!json.Contains("\"roots\"") && cfg.roots.Count == 0))
                         {
                             cfg.roots = DetectDefaultRoots();
                         }
@@ -1747,7 +2043,10 @@ namespace ClearCoreApp
                 string archives = Path.Combine(storageRoot, "Archives");
                 if (!Directory.Exists(archives)) Directory.CreateDirectory(archives);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log("Ошибка создания структуры Storage: " + ex.Message);
+            }
         }
 
         public static void SaveConfig(AppConfig cfg)
@@ -1755,6 +2054,7 @@ namespace ClearCoreApp
             try
             {
                 var js = new JavaScriptSerializer();
+                js.MaxJsonLength = int.MaxValue;
                 string json = js.Serialize(cfg);
                 File.WriteAllText(ConfigPath, json, Encoding.UTF8);
             }
@@ -1808,115 +2108,228 @@ namespace ClearCoreApp
             return sb.ToString().Trim();
         }
 
+        private static void AddDetectedRoot(List<RootFolder> list, string store, string path)
+        {
+            if (list == null || string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                string clean = path.Replace('/', '\\').Trim().Trim('"').TrimEnd('\\');
+                if (string.IsNullOrEmpty(clean) || !Directory.Exists(clean)) return;
+                if (!list.Any(r => r.path.Equals(clean, StringComparison.OrdinalIgnoreCase)))
+                {
+                    list.Add(new RootFolder { store = store, path = clean });
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка проверки корневой папки " + path + ": " + ex.Message);
+            }
+        }
+
+        private static string ReadRegistryStringAnyView(string subKey, string valueName)
+        {
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(subKey))
+                {
+                    if (k != null)
+                    {
+                        string v = k.GetValue(valueName) as string;
+                        if (!string.IsNullOrEmpty(v)) return v;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Предупреждение чтения реестра HKLM\\" + subKey + ": " + ex.Message);
+            }
+            return null;
+        }
+
         public static List<RootFolder> DetectDefaultRoots()
         {
             var list = new List<RootFolder>();
 
-            // 1. WindowsApps (Microsoft Store)
+            // 1. WindowsApps (Microsoft Store) & XboxGames across all fixed drives
             try
             {
-                string winApps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
-                if (Directory.Exists(winApps))
-                    list.Add(new RootFolder { store = "microsoft", path = winApps });
-            }
-            catch { }
+                string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+                if (!string.IsNullOrEmpty(pf))
+                    AddDetectedRoot(list, "microsoft", Path.Combine(pf, "WindowsApps"));
 
-            // 2. Steam: auto-detect from Registry or standard Program Files (x86) + scan libraryfolders.vdf
-            try
-            {
-                string steamPath = null;
-                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam"))
+                foreach (var drive in DriveInfo.GetDrives())
                 {
-                    if (key != null)
+                    try
                     {
-                        var val = key.GetValue("SteamPath") as string;
-                        if (!string.IsNullOrEmpty(val))
+                        if (drive.IsReady && drive.DriveType == DriveType.Fixed)
                         {
-                            steamPath = val.Replace('/', '\\');
+                            AddDetectedRoot(list, "microsoft", Path.Combine(drive.Name, "XboxGames"));
                         }
                     }
-                }
-
-                if (string.IsNullOrEmpty(steamPath) || !Directory.Exists(steamPath))
-                {
-                    string p86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-                    if (!string.IsNullOrEmpty(p86))
+                    catch (Exception dex)
                     {
-                        string defSteam = Path.Combine(p86, "Steam");
-                        if (Directory.Exists(defSteam)) steamPath = defSteam;
+                        Log("Предупреждение проверки диска для XboxGames: " + dex.Message);
                     }
                 }
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка автоопределения Microsoft/Xbox папок: " + ex.Message);
+            }
 
-                if (!string.IsNullOrEmpty(steamPath) && Directory.Exists(steamPath))
+            // 2. Steam: auto-detect from Registry / ProgramFiles + scan libraryfolders.vdf
+            try
+            {
+                string steamPath = GetSteamInstallPath();
+                if (!string.IsNullOrEmpty(steamPath))
                 {
-                    if (!list.Any(r => r.path.Equals(steamPath, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        list.Add(new RootFolder { store = "steam", path = steamPath });
-                    }
-
-                    // Сканирование всех дисков из libraryfolders.vdf (библиотеки Steam на дисках D:, E:, F: и др.)
+                    AddDetectedRoot(list, "steam", steamPath);
                     try
                     {
                         string vdfPath = Path.Combine(steamPath, "steamapps", "libraryfolders.vdf");
                         if (File.Exists(vdfPath))
                         {
-                            string[] vdfLines = File.ReadAllLines(vdfPath);
-                            foreach (var line in vdfLines)
+                            foreach (var line in File.ReadAllLines(vdfPath, Encoding.UTF8))
                             {
                                 var m = System.Text.RegularExpressions.Regex.Match(line, @"""path""\s+""([^""]+)""");
+                                if (!m.Success)
+                                    m = System.Text.RegularExpressions.Regex.Match(line, @"^\s*""\d+""\s+""([A-Za-z]:\\[^""]+)""");
                                 if (m.Success)
                                 {
                                     string libPath = m.Groups[1].Value.Replace(@"\\", @"\").Trim();
-                                    if (Directory.Exists(libPath) && !list.Any(r => r.path.Equals(libPath, StringComparison.OrdinalIgnoreCase)))
-                                    {
-                                        list.Add(new RootFolder { store = "steam", path = libPath });
-                                    }
+                                    AddDetectedRoot(list, "steam", libPath);
                                 }
                             }
                         }
                     }
-                    catch { }
-                }
-            }
-            catch { }
-
-            // 3. Epic Games
-            try
-            {
-                using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\EpicGames\EpicGamesLauncher"))
-                {
-                    if (key != null)
+                    catch (Exception vex)
                     {
-                        string appData = key.GetValue("AppDataPath") as string;
-                        if (!string.IsNullOrEmpty(appData) && Directory.Exists(appData))
-                        {
-                            list.Add(new RootFolder { store = "epic", path = appData });
-                        }
+                        Log("Ошибка чтения libraryfolders.vdf: " + vex.Message);
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log("Ошибка автоопределения Steam: " + ex.Message);
+            }
+
+            // 3. Epic Games (LauncherInstalled.dat + Registry)
+            try
+            {
+                string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                if (!string.IsNullOrEmpty(progData))
+                {
+                    string installedDat = Path.Combine(progData, "Epic", "UnrealEngineLauncher", "LauncherInstalled.dat");
+                    if (File.Exists(installedDat))
+                    {
+                        var js = new JavaScriptSerializer();
+                        var data = js.Deserialize<Dictionary<string, object>>(File.ReadAllText(installedDat, Encoding.UTF8));
+                        if (data != null && data.ContainsKey("InstallationList") && data["InstallationList"] is System.Collections.IEnumerable)
+                        {
+                            foreach (var obj in (System.Collections.IEnumerable)data["InstallationList"])
+                            {
+                                var entry = obj as IDictionary<string, object>;
+                                if (entry == null || !entry.ContainsKey("InstallLocation") || entry["InstallLocation"] == null) continue;
+                                string loc = entry["InstallLocation"].ToString().Replace('/', '\\').TrimEnd('\\');
+                                if (!string.IsNullOrEmpty(loc) && Directory.Exists(loc))
+                                {
+                                    string parent = Path.GetDirectoryName(loc);
+                                    AddDetectedRoot(list, "epic", string.IsNullOrEmpty(parent) ? loc : parent);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                string epicReg = ReadRegistryStringAnyView(@"SOFTWARE\EpicGames\EpicGamesLauncher", "AppDataPath")
+                                 ?? ReadRegistryStringAnyView(@"SOFTWARE\WOW6432Node\EpicGames\EpicGamesLauncher", "AppDataPath");
+                if (!string.IsNullOrEmpty(epicReg))
+                    AddDetectedRoot(list, "epic", epicReg);
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка автоопределения Epic Games: " + ex.Message);
+            }
 
             // 4. GOG Galaxy
             try
             {
-                using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\GOG.com\GalaxyClient\paths"))
+                string gogClient = ReadRegistryStringAnyView(@"SOFTWARE\WOW6432Node\GOG.com\GalaxyClient\paths", "client")
+                                   ?? ReadRegistryStringAnyView(@"SOFTWARE\GOG.com\GalaxyClient\paths", "client");
+                if (!string.IsNullOrEmpty(gogClient))
+                    AddDetectedRoot(list, "gog", gogClient);
+
+                using (var gamesKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\GOG.com\Games"))
                 {
-                    if (key != null)
+                    if (gamesKey != null)
                     {
-                        string gogPath = key.GetValue("client") as string;
-                        if (!string.IsNullOrEmpty(gogPath) && Directory.Exists(gogPath))
+                        foreach (var subName in gamesKey.GetSubKeyNames())
                         {
-                            list.Add(new RootFolder { store = "gog", path = gogPath });
+                            using (var gk = gamesKey.OpenSubKey(subName))
+                            {
+                                string gPath = gk != null ? gk.GetValue("path") as string : null;
+                                if (!string.IsNullOrEmpty(gPath) && Directory.Exists(gPath))
+                                {
+                                    string parent = Path.GetDirectoryName(gPath.TrimEnd('\\'));
+                                    AddDetectedRoot(list, "gog", string.IsNullOrEmpty(parent) ? gPath : parent);
+                                }
+                            }
                         }
                     }
                 }
             }
-            catch { }
-
-            if (list.Count == 0)
+            catch (Exception ex)
             {
-                list.Add(new RootFolder { store = "steam", path = @"C:\Program Files (x86)\Steam" });
+                Log("Ошибка автоопределения GOG Galaxy: " + ex.Message);
+            }
+
+            // 5. EA App / Origin
+            try
+            {
+                string eaLoc = ReadRegistryStringAnyView(@"SOFTWARE\Electronic Arts\EA Desktop", "InstallLocation")
+                               ?? ReadRegistryStringAnyView(@"SOFTWARE\WOW6432Node\Electronic Arts\EA Desktop", "InstallLocation")
+                               ?? ReadRegistryStringAnyView(@"SOFTWARE\WOW6432Node\Origin", "ClientPath");
+                if (!string.IsNullOrEmpty(eaLoc))
+                {
+                    string dir = File.Exists(eaLoc) ? Path.GetDirectoryName(eaLoc) : eaLoc;
+                    AddDetectedRoot(list, "origin", dir);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка автоопределения EA/Origin: " + ex.Message);
+            }
+
+            // 6. Ubisoft Connect / Uplay
+            try
+            {
+                string ubiDir = ReadRegistryStringAnyView(@"SOFTWARE\WOW6432Node\Ubisoft\Launcher", "InstallDir")
+                                ?? ReadRegistryStringAnyView(@"SOFTWARE\Ubisoft\Launcher", "InstallDir");
+                if (!string.IsNullOrEmpty(ubiDir))
+                    AddDetectedRoot(list, "uplay", ubiDir);
+
+                using (var instKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs"))
+                {
+                    if (instKey != null)
+                    {
+                        foreach (var subName in instKey.GetSubKeyNames())
+                        {
+                            using (var ik = instKey.OpenSubKey(subName))
+                            {
+                                string iPath = ik != null ? ik.GetValue("InstallDir") as string : null;
+                                if (!string.IsNullOrEmpty(iPath) && Directory.Exists(iPath))
+                                {
+                                    string parent = Path.GetDirectoryName(iPath.Replace('/', '\\').TrimEnd('\\'));
+                                    AddDetectedRoot(list, "uplay", string.IsNullOrEmpty(parent) ? iPath : parent);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка автоопределения Ubisoft/Uplay: " + ex.Message);
             }
 
             return list;
@@ -1927,55 +2340,128 @@ namespace ClearCoreApp
 
         public static string GetManifestFilePath()
         {
-            string saveroDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClearCore");
-            if (!Directory.Exists(saveroDir)) Directory.CreateDirectory(saveroDir);
-            string targetPath = Path.Combine(saveroDir, "manifest.yaml");
+            string clearCoreDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClearCore");
+            if (!Directory.Exists(clearCoreDir)) Directory.CreateDirectory(clearCoreDir);
+            string targetPath = Path.Combine(clearCoreDir, "manifest.yaml");
 
             if (!File.Exists(targetPath))
             {
-                // Check if manifest already exists in other known locations from previous versions
                 string[] fallbacks = new string[]
                 {
+                    Path.Combine(AppDir, "data", "manifest.yaml"),
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Backuper", "scanner", "manifest.yaml")
                 };
                 foreach (var fb in fallbacks)
                 {
                     if (File.Exists(fb))
                     {
-                        try { File.Copy(fb, targetPath, true); break; } catch { }
+                        try
+                        {
+                            File.Copy(fb, targetPath, true);
+                            break;
+                        }
+                        catch (Exception ex)
+                        {
+                            Log("Ошибка копирования локального манифеста (" + fb + "): " + ex.Message);
+                        }
                     }
                 }
             }
             return targetPath;
         }
 
+        private static bool IsValidManifestFile(string path, out string reason)
+        {
+            reason = "";
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    reason = "file not found";
+                    return false;
+                }
+                var fi = new FileInfo(path);
+                if (fi.Length < 1024)
+                {
+                    reason = "file too small (" + fi.Length + " bytes)";
+                    return false;
+                }
+                using (var sr = new StreamReader(path, Encoding.UTF8))
+                {
+                    char[] buf = new char[4096];
+                    int read = sr.Read(buf, 0, buf.Length);
+                    string head = new string(buf, 0, read);
+                    string lower = head.ToLowerInvariant();
+                    if (lower.Contains("<html") || lower.Contains("<!doctype"))
+                    {
+                        reason = "HTML error page received instead of YAML manifest";
+                        return false;
+                    }
+                    if (!lower.Contains("files:") && !lower.Contains("registry:") &&
+                        !lower.Contains("steam:") && !lower.Contains("installdir:"))
+                    {
+                        reason = "YAML manifest markers missing";
+                        return false;
+                    }
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                reason = ex.Message;
+                return false;
+            }
+        }
+
         public static bool UpdateManifest(AppConfig cfg, Action<string> logCallback = null)
         {
             if (logCallback != null) logCallback(I18n.CurrentLanguage == "en" ? "Downloading latest PCGamingWiki game database..." : "Скачивание последней базы игр PCGamingWiki...");
+            string targetPath = GetManifestFilePath();
+            string tempPath = targetPath + ".tmp";
             try
             {
-                // Включаем поддержку TLS 1.2 / TLS 1.3 для безопасной загрузки манифеста с GitHub
                 try
                 {
                     System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072 | (System.Net.SecurityProtocolType)12288;
                 }
-                catch { }
+                catch (Exception spEx)
+                {
+                    Log("Предупреждение настройки TLS для манифеста: " + spEx.Message);
+                }
 
-                string targetPath = GetManifestFilePath();
                 string downloadUrl = (cfg != null && !string.IsNullOrWhiteSpace(cfg.manifestUrl))
                     ? cfg.manifestUrl.Trim()
                     : DEFAULT_MANIFEST_URL;
 
-                using (var wc = new System.Net.WebClient())
+                if (!downloadUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !downloadUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException("Invalid manifest URL scheme: " + downloadUrl);
+                }
+
+                if (File.Exists(tempPath)) File.Delete(tempPath);
+
+                using (var wc = new TimeoutWebClient(30000))
                 {
                     wc.Headers[System.Net.HttpRequestHeader.UserAgent] = "ClearCore/2.0";
                     wc.Encoding = Encoding.UTF8;
-                    wc.DownloadFile(downloadUrl, targetPath);
+                    wc.DownloadFile(downloadUrl, tempPath);
                 }
+
+                string invalidReason;
+                if (!IsValidManifestFile(tempPath, out invalidReason))
+                {
+                    throw new InvalidDataException("Manifest validation failed: " + invalidReason);
+                }
+
+                if (File.Exists(targetPath)) File.Delete(targetPath);
+                File.Move(tempPath, targetPath);
+
                 if (cfg != null)
                 {
-                    cfg.manifestLastChecked = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-                    cfg.manifestLastUpdated = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                    string nowStr = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                    cfg.manifestLastChecked = nowStr;
+                    cfg.manifestLastUpdated = nowStr;
                     SaveConfig(cfg);
                 }
                 Log("База манифеста успешно обновлена: " + targetPath);
@@ -1984,7 +2470,23 @@ namespace ClearCoreApp
             catch (Exception ex)
             {
                 Log("Ошибка обновления манифеста: " + ex.Message);
+                if (cfg != null)
+                {
+                    cfg.manifestLastChecked = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                    SaveConfig(cfg);
+                }
                 return false;
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch (Exception dex)
+                {
+                    Log("Не удалось удалить временный файл манифеста: " + dex.Message);
+                }
             }
         }
 
@@ -1998,11 +2500,63 @@ namespace ClearCoreApp
             // Встроенный сканер ClearCore работает напрямую в памяти
         }
 
+        private static bool RunProcessWithTimeout(string fileName, string arguments, int timeoutMs, out int exitCode, out string stdout, out string stderr)
+        {
+            exitCode = -1;
+            stdout = "";
+            stderr = "";
+            try
+            {
+                var psi = new ProcessStartInfo(fileName, arguments)
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    StandardOutputEncoding = Encoding.UTF8,
+                    StandardErrorEncoding = Encoding.UTF8
+                };
+                var outSb = new StringBuilder();
+                var errSb = new StringBuilder();
+                using (var p = new Process())
+                {
+                    p.StartInfo = psi;
+                    p.OutputDataReceived += (s, e) => { if (e.Data != null) outSb.AppendLine(e.Data); };
+                    p.ErrorDataReceived += (s, e) => { if (e.Data != null) errSb.AppendLine(e.Data); };
+                    if (!p.Start())
+                    {
+                        stderr = "Failed to start " + fileName;
+                        return false;
+                    }
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                    if (!p.WaitForExit(timeoutMs))
+                    {
+                        try { p.Kill(); }
+                        catch (Exception kex) { Log("Ошибка завершения зависшего процесса " + fileName + ": " + kex.Message); }
+                        stderr = "Process timed out: " + fileName;
+                        return false;
+                    }
+                    p.WaitForExit();
+                    exitCode = p.ExitCode;
+                }
+                stdout = outSb.ToString();
+                stderr = errSb.ToString();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                stderr = ex.Message;
+                Log(string.Format("Ошибка запуска процесса {0}: {1}", fileName, ex.Message));
+                return false;
+            }
+        }
+
         public static string FindRclonePath(AppConfig cfg)
         {
             if (cfg != null && !string.IsNullOrWhiteSpace(cfg.rclonePath))
             {
-                string clean = Environment.ExpandEnvironmentVariables(cfg.rclonePath.Trim().Trim('"', '\''));
+                string clean = ExpandPortablePath(cfg.rclonePath.Trim().Trim('"', '\''));
                 if (File.Exists(clean))
                     return Path.GetFullPath(clean);
 
@@ -2013,37 +2567,29 @@ namespace ClearCoreApp
                 }
             }
 
-            string[] candidates = new string[]
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            var candidates = new List<string>
             {
                 Path.Combine(AppDir, "rclone.exe"),
-                @"C:\rclone\rclone.exe",
-                @"C:\Program Files\rclone\rclone.exe"
+                Path.Combine(appData, "ClearCore", "rclone.exe")
             };
+            if (!string.IsNullOrEmpty(pf)) candidates.Add(Path.Combine(pf, "rclone", "rclone.exe"));
+            if (!string.IsNullOrEmpty(localApp)) candidates.Add(Path.Combine(localApp, "rclone", "rclone.exe"));
+
             foreach (var c in candidates)
             {
-                if (File.Exists(c)) return Path.GetFullPath(c);
+                if (!string.IsNullOrEmpty(c) && File.Exists(c)) return Path.GetFullPath(c);
             }
 
-            try
+            int code;
+            string outStr, errStr;
+            if (RunProcessWithTimeout("where.exe", "rclone.exe", 5000, out code, out outStr, out errStr) && code == 0 && !string.IsNullOrWhiteSpace(outStr))
             {
-                var psi = new ProcessStartInfo("where.exe", "rclone.exe")
-                {
-                    RedirectStandardOutput = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using (var p = Process.Start(psi))
-                {
-                    string outStr = p.StandardOutput.ReadToEnd().Trim();
-                    p.WaitForExit();
-                    if (!string.IsNullOrEmpty(outStr))
-                    {
-                        string firstLine = outStr.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0];
-                        if (File.Exists(firstLine)) return Path.GetFullPath(firstLine);
-                    }
-                }
+                string firstLine = outStr.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+                if (File.Exists(firstLine)) return Path.GetFullPath(firstLine);
             }
-            catch { }
 
             return null;
         }
@@ -2051,23 +2597,13 @@ namespace ClearCoreApp
         public static string GetRcloneVersion(string rcloneExe)
         {
             if (string.IsNullOrEmpty(rcloneExe) || !File.Exists(rcloneExe)) return null;
-            try
+            int code;
+            string outStr, errStr;
+            if (RunProcessWithTimeout(rcloneExe, "version", 5000, out code, out outStr, out errStr) && !string.IsNullOrWhiteSpace(outStr))
             {
-                var psi = new ProcessStartInfo(rcloneExe, "version")
-                {
-                    RedirectStandardOutput = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using (var p = Process.Start(psi))
-                {
-                    string outStr = p.StandardOutput.ReadToEnd().Trim();
-                    p.WaitForExit();
-                    string[] lines = outStr.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                    if (lines.Length > 0) return lines[0];
-                }
+                string[] lines = outStr.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                if (lines.Length > 0) return lines[0].Trim();
             }
-            catch { }
             return null;
         }
 
@@ -2075,29 +2611,32 @@ namespace ClearCoreApp
         {
             var remotes = new List<string>();
             if (string.IsNullOrEmpty(rcloneExe) || !File.Exists(rcloneExe)) return remotes;
-            try
+            int code;
+            string outStr, errStr;
+            if (RunProcessWithTimeout(rcloneExe, "listremotes", 5000, out code, out outStr, out errStr) && code == 0 && !string.IsNullOrEmpty(outStr))
             {
-                var psi = new ProcessStartInfo(rcloneExe, "listremotes")
+                var lines = outStr.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var line in lines)
                 {
-                    RedirectStandardOutput = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.UTF8
-                };
-                using (var p = Process.Start(psi))
-                {
-                    string outStr = p.StandardOutput.ReadToEnd();
-                    p.WaitForExit();
-                    var lines = outStr.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                    foreach (var line in lines)
-                    {
-                        string r = line.Trim();
-                        if (!string.IsNullOrEmpty(r)) remotes.Add(r);
-                    }
+                    string r = line.Trim();
+                    if (!string.IsNullOrEmpty(r)) remotes.Add(r);
                 }
             }
-            catch { }
             return remotes;
+        }
+
+        private static string SanitizeRcloneArgs(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "--fast-list --ignore-checksum";
+            var sb = new StringBuilder(raw.Length);
+            foreach (char ch in raw.Trim())
+            {
+                if (ch == '\r' || ch == '\n' || ch == '\0' || ch == '&' || ch == '|' || ch == ';' || ch == '>' || ch == '<')
+                    continue;
+                sb.Append(ch);
+            }
+            string cleaned = sb.ToString().Trim();
+            return string.IsNullOrEmpty(cleaned) ? "--fast-list --ignore-checksum" : cleaned;
         }
 
         public static bool SyncCloud(AppConfig cfg, Action<string> logCallback = null)
@@ -2109,62 +2648,75 @@ namespace ClearCoreApp
                 if (logCallback != null) logCallback(isEn ? "Cloud: rclone.exe not found." : "Облако: rclone.exe не найден.");
                 return false;
             }
-            if (string.IsNullOrEmpty(cfg.rcloneRemote))
+            if (cfg == null || string.IsNullOrWhiteSpace(cfg.rcloneRemote) || cfg.rcloneRemote.Trim().StartsWith("(") ||
+                cfg.rcloneRemote.Contains("\r") || cfg.rcloneRemote.Contains("\n"))
             {
                 if (logCallback != null) logCallback(isEn ? "Cloud: remote storage is not selected." : "Облако: удаленное хранилище (remote) не выбрано.");
                 return false;
             }
 
             string localFolder = GetStorageRoot(cfg);
-            string remoteDest = cfg.rcloneRemote.TrimEnd(':') + ":ClearCore";
-            string args = string.Format("sync \"{0}\" \"{1}\" {2}", localFolder, remoteDest, cfg.rcloneArgs ?? "--fast-list --ignore-checksum");
+            if (!Directory.Exists(localFolder))
+            {
+                if (logCallback != null) logCallback(isEn ? "Cloud: backup folder does not exist yet." : "Облако: папка бэкапов ещё не создана.");
+                return false;
+            }
+
+            string remoteName = cfg.rcloneRemote.Trim().TrimEnd(':');
+            string remoteDest = remoteName + ":ClearCore";
+            string safeArgs = SanitizeRcloneArgs(cfg.rcloneArgs);
+            string args = string.Format("sync \"{0}\" \"{1}\" {2}", localFolder, remoteDest, safeArgs);
 
             if (logCallback != null) logCallback(string.Format(isEn ? "Syncing with cloud {0}..." : "Синхронизация с облаком {0}...", remoteDest));
             Log("Запуск rclone sync: " + args);
 
-            try
+            int code;
+            string outStr, errStr;
+            bool ran = RunProcessWithTimeout(rcloneExe, args, 1800000, out code, out outStr, out errStr);
+            if (ran && code == 0)
             {
-                var psi = new ProcessStartInfo(rcloneExe, args)
-                {
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.UTF8
-                };
-                using (var p = Process.Start(psi))
-                {
-                    string outStr = p.StandardOutput.ReadToEnd();
-                    string errStr = p.StandardError.ReadToEnd();
-                    p.WaitForExit();
-                    if (p.ExitCode == 0)
-                    {
-                        Log("Синхронизация с облаком успешно завершена: " + outStr);
-                        if (logCallback != null) logCallback(isEn ? "Cloud sync completed successfully!" : "Облачная синхронизация завершена успешно!");
-                        return true;
-                    }
-                    else
-                    {
-                        Log("Ошибка синхронизации rclone: " + errStr);
-                        if (logCallback != null) logCallback((isEn ? "rclone error: " : "Ошибка rclone: ") + errStr);
-                        return false;
-                    }
-                }
+                Log("Синхронизация с облаком успешно завершена: " + outStr.Trim());
+                if (logCallback != null) logCallback(isEn ? "Cloud sync completed successfully!" : "Облачная синхронизация завершена успешно!");
+                return true;
             }
-            catch (Exception ex)
+            else
             {
-                Log("Исключение при rclone sync: " + ex.Message);
-                if (logCallback != null) logCallback((isEn ? "Error: " : "Ошибка: ") + ex.Message);
+                string errMsg = !string.IsNullOrWhiteSpace(errStr) ? errStr.Trim() : outStr.Trim();
+                Log("Ошибка синхронизации rclone (code=" + code + "): " + errMsg);
+                if (logCallback != null) logCallback((isEn ? "rclone error: " : "Ошибка rclone: ") + errMsg);
                 return false;
             }
         }
 
-        public static async Task<UpdateCheckResult> CheckUpdatesAsync()
+        public static Task<UpdateCheckResult> CheckUpdatesAsync()
         {
-            var result = new UpdateCheckResult();
-            result.CurrentVersion = "v2.1.0";
-            result.Success = true;
-            return await Task.FromResult(result);
+            return Task.Run(() =>
+            {
+                var info = UpdateManager.CheckForUpdates();
+                return new UpdateCheckResult
+                {
+                    Success = info != null && info.CheckSucceeded,
+                    CurrentVersion = info != null ? info.CurrentVersion : UpdateManager.CURRENT_VERSION,
+                    PublishedAt = info != null ? info.LatestVersion : "",
+                    ErrorMessage = info != null ? info.ErrorMessage : null
+                };
+            });
+        }
+
+        private static bool WildcardMatch(string text, string pattern)
+        {
+            try
+            {
+                string regex = "^" + System.Text.RegularExpressions.Regex.Escape(pattern)
+                    .Replace("\\*", ".*")
+                    .Replace("\\?", ".") + "$";
+                return System.Text.RegularExpressions.Regex.IsMatch(text, regex, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка wildcard-фильтра (" + pattern + "): " + ex.Message);
+                return false;
+            }
         }
 
         public static bool IsPathExcluded(string fullPath, AppConfig cfg)
@@ -2251,7 +2803,12 @@ namespace ClearCoreApp
             {
                 if (lower.Contains(@"\screenshots\") || lower.Contains("/screenshots/") ||
                     lower.EndsWith(@"\screenshots") || lower.EndsWith("/screenshots") ||
-                    (lower.Contains(@"\760\remote\") && (lower.EndsWith(".jpg") || lower.EndsWith(".png"))))
+                    lower.Contains(@"\screenshot\") || lower.Contains("/screenshot/") ||
+                    lower.EndsWith(@"\screenshot") || lower.EndsWith("/screenshot") ||
+                    lower.Contains(@"\captures\") || lower.Contains("/captures/") ||
+                    lower.EndsWith(@"\captures") || lower.EndsWith("/captures") ||
+                    (lower.Contains(@"\760\remote\") && (lower.EndsWith(".jpg") || lower.EndsWith(".jpeg") ||
+                     lower.EndsWith(".png") || lower.EndsWith(".bmp") || lower.EndsWith(".tga") || lower.EndsWith(".webp"))))
                 {
                     return true;
                 }
@@ -2261,10 +2818,12 @@ namespace ClearCoreApp
             if (cfg.exclusionPaths != null && cfg.exclusionPaths.Count > 0)
             {
                 string normPath = fullPath.Replace('/', '\\').TrimEnd('\\');
+                string fileNameOnly = Path.GetFileName(normPath);
                 foreach (var rawEx in cfg.exclusionPaths)
                 {
                     if (string.IsNullOrWhiteSpace(rawEx)) continue;
-                    string normEx = Environment.ExpandEnvironmentVariables(rawEx.Trim()).Replace('/', '\\').TrimEnd('\\');
+                    string normEx = ExpandPortablePath(rawEx.Trim()).Replace('/', '\\').TrimEnd('\\');
+                    if (string.IsNullOrEmpty(normEx)) continue;
 
                     if (normPath.Equals(normEx, StringComparison.OrdinalIgnoreCase) ||
                         normPath.StartsWith(normEx + "\\", StringComparison.OrdinalIgnoreCase))
@@ -2272,13 +2831,19 @@ namespace ClearCoreApp
                         return true;
                     }
 
-                    if (normEx.StartsWith("*.") && normPath.EndsWith(normEx.Substring(1), StringComparison.OrdinalIgnoreCase))
+                    if (normEx.IndexOf('*') >= 0 || normEx.IndexOf('?') >= 0)
                     {
-                        return true;
+                        string target = normEx.Contains("\\") ? normPath : fileNameOnly;
+                        if (WildcardMatch(target, normEx))
+                            return true;
                     }
-                    if (!normEx.Contains("\\") && normPath.IndexOf("\\" + normEx + "\\", StringComparison.OrdinalIgnoreCase) >= 0)
+                    else if (!normEx.Contains("\\"))
                     {
-                        return true;
+                        if (fileNameOnly.Equals(normEx, StringComparison.OrdinalIgnoreCase) ||
+                            normPath.IndexOf("\\" + normEx + "\\", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            return true;
+                        }
                     }
                 }
             }
@@ -2304,68 +2869,122 @@ namespace ClearCoreApp
             return false;
         }
 
+        private sealed class ManifestGameEntry
+        {
+            public string Name;
+            public List<string> RawFiles = new List<string>();
+            public List<string> RawRegistry = new List<string>();
+            public List<string> InstallDirs = new List<string>();
+            public List<string> CloudStores = new List<string>();
+        }
+
+        private static List<string> GetAllSteamUserdataDirs(string steamPath, AppConfig cfg)
+        {
+            var dirs = new List<string>();
+            Action<string> tryAdd = p =>
+            {
+                if (string.IsNullOrWhiteSpace(p)) return;
+                try
+                {
+                    if (Directory.Exists(p) && !dirs.Contains(p, StringComparer.OrdinalIgnoreCase))
+                        dirs.Add(p);
+                }
+                catch (Exception ex) { Log("Ошибка проверки userdata " + p + ": " + ex.Message); }
+            };
+
+            if (!string.IsNullOrEmpty(steamPath))
+                tryAdd(Path.Combine(steamPath, "userdata"));
+
+            if (cfg != null && cfg.roots != null)
+            {
+                foreach (var r in cfg.roots)
+                {
+                    if (r == null || string.IsNullOrWhiteSpace(r.path)) continue;
+                    if (string.Equals(r.store, "steam", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string exp = ExpandPortablePath(r.path.Trim());
+                        tryAdd(Path.Combine(exp, "userdata"));
+                    }
+                }
+            }
+            return dirs;
+        }
+
         public static List<DetectedGame> ScanGames(AppConfig currentConfig, Action<string> progressCallback = null)
         {
             var foundGames = new Dictionary<string, DetectedGame>(StringComparer.OrdinalIgnoreCase);
 
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            string docs = GetKnownDocumentsPath();
+            string savedGames = GetKnownSavedGamesPath();
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string localAppLow = Path.Combine(home, "AppData", "LocalLow");
+            string localAppLow = GetKnownLocalAppDataLowPath();
             string progData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            string publicDir = GetKnownPublicPath();
             string userName = Environment.UserName;
 
-            // 1. Поиск путей Steam и библиотек игр
-            string steamPath = null;
-            try
+            // 1. Поиск путей Steam, библиотек игр и пользовательских папок из настроек (roots)
+            string steamPath = GetSteamInstallPath();
+            var gameInstallBases = new List<string>();
+            Action<string> addInstallBase = dir =>
             {
-                using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam"))
+                if (string.IsNullOrWhiteSpace(dir)) return;
+                try
                 {
-                    if (key != null) steamPath = key.GetValue("SteamPath") as string;
+                    string clean = dir.Replace('/', '\\').TrimEnd('\\');
+                    if (Directory.Exists(clean) && !gameInstallBases.Contains(clean, StringComparer.OrdinalIgnoreCase))
+                        gameInstallBases.Add(clean);
                 }
-                if (string.IsNullOrEmpty(steamPath))
-                {
-                    using (var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Valve\Steam"))
-                    {
-                        if (key != null) steamPath = key.GetValue("InstallPath") as string;
-                    }
-                }
-            }
-            catch { }
-            if (!string.IsNullOrEmpty(steamPath)) steamPath = steamPath.Replace('/', '\\');
+                catch (Exception ex) { Log("Ошибка проверки каталога игр " + dir + ": " + ex.Message); }
+            };
 
-            var steamCommonDirs = new List<string>();
             if (!string.IsNullOrEmpty(steamPath))
             {
-                string p1 = Path.Combine(steamPath, "steamapps", "common");
-                if (Directory.Exists(p1)) steamCommonDirs.Add(p1);
-
+                addInstallBase(Path.Combine(steamPath, "steamapps", "common"));
                 string vdf = Path.Combine(steamPath, "steamapps", "libraryfolders.vdf");
                 if (File.Exists(vdf))
                 {
                     try
                     {
-                        foreach (var line in File.ReadAllLines(vdf))
+                        foreach (var line in File.ReadAllLines(vdf, Encoding.UTF8))
                         {
-                            int pIdx = line.IndexOf("\"path\"");
-                            if (pIdx >= 0)
+                            var m = System.Text.RegularExpressions.Regex.Match(line, @"""path""\s+""([^""]+)""");
+                            if (!m.Success)
+                                m = System.Text.RegularExpressions.Regex.Match(line, @"^\s*""\d+""\s+""([A-Za-z]:\\[^""]+)""");
+                            if (m.Success)
                             {
-                                int firstQuote = line.IndexOf('"', pIdx + 6);
-                                int secondQuote = line.IndexOf('"', firstQuote + 1);
-                                if (firstQuote >= 0 && secondQuote > firstQuote)
-                                {
-                                    string p = line.Substring(firstQuote + 1, secondQuote - firstQuote - 1).Replace(@"\\", @"\");
-                                    string common = Path.Combine(p, "steamapps", "common");
-                                    if (Directory.Exists(common) && !steamCommonDirs.Contains(common, StringComparer.OrdinalIgnoreCase))
-                                        steamCommonDirs.Add(common);
-                                }
+                                string p = m.Groups[1].Value.Replace(@"\\", @"\").Trim();
+                                addInstallBase(Path.Combine(p, "steamapps", "common"));
                             }
                         }
                     }
-                    catch { }
+                    catch (Exception ex) { Log("Ошибка чтения libraryfolders.vdf: " + ex.Message); }
                 }
             }
+
+            if (currentConfig != null && currentConfig.roots != null)
+            {
+                foreach (var r in currentConfig.roots)
+                {
+                    if (r == null || string.IsNullOrWhiteSpace(r.path)) continue;
+                    string rp = ExpandPortablePath(r.path.Trim()).Replace('/', '\\').TrimEnd('\\');
+                    if (!Directory.Exists(rp)) continue;
+
+                    if (string.Equals(r.store, "steam", StringComparison.OrdinalIgnoreCase))
+                    {
+                        addInstallBase(Path.Combine(rp, "steamapps", "common"));
+                        addInstallBase(rp);
+                    }
+                    else
+                    {
+                        addInstallBase(rp);
+                        addInstallBase(Path.Combine(rp, "Games"));
+                    }
+                }
+            }
+
+            var steamUserdataDirs = GetAllSteamUserdataDirs(steamPath, currentConfig);
 
             // 2. Проверяем наличие манифеста
             string manifestPath = GetManifestFilePath();
@@ -2380,87 +2999,9 @@ namespace ClearCoreApp
                 if (progressCallback != null) progressCallback(I18n.CurrentLanguage == "en" ? "Scanning game database..." : "Сканирование базы игр...");
                 try
                 {
-                    string currentGame = null;
+                    var entries = new List<ManifestGameEntry>();
+                    ManifestGameEntry cur = null;
                     string currentSection = null;
-                    var currentFiles = new List<string>();
-                    var currentReg = new List<string>();
-                    var currentInstallDirs = new List<string>();
-                    bool currentCloudSteam = false;
-                    bool currentCloudEpic = false;
-                    bool currentCloudGog = false;
-                    bool currentCloudOrigin = false;
-                    bool currentCloudUplay = false;
-
-                    Action evaluateCurrentGame = () =>
-                    {
-                        if (string.IsNullOrEmpty(currentGame)) return;
-
-                        if (currentConfig != null)
-                        {
-                            if (currentConfig.cloudExcludeSteam && currentCloudSteam) return;
-                            if (currentConfig.cloudExcludeEpic && currentCloudEpic) return;
-                            if (currentConfig.cloudExcludeGOG && currentCloudGog) return;
-                            if (currentConfig.cloudExcludeOrigin && currentCloudOrigin) return;
-                            if (currentConfig.cloudExcludeUplay && currentCloudUplay) return;
-                        }
-
-                        var validFiles = new List<string>();
-                        foreach (var f in currentFiles)
-                        {
-                            if (!IsPathExcluded(f, currentConfig) && !validFiles.Contains(f, StringComparer.OrdinalIgnoreCase))
-                                validFiles.Add(f);
-                        }
-
-                        var validReg = new List<string>();
-                        foreach (var r in currentReg)
-                        {
-                            if (!IsRegistryExcluded(r, currentConfig) && !validReg.Contains(r, StringComparer.OrdinalIgnoreCase))
-                                validReg.Add(r);
-                        }
-
-                        if (validFiles.Count == 0 && validReg.Count == 0) return;
-
-                        var collapsed = CollapsePaths(validFiles);
-                        var portablePaths = new List<string>();
-                        foreach (var p in collapsed)
-                        {
-                            string port = ConvertToPortablePath(p, localAppData, appData, home);
-                            if (!portablePaths.Contains(port, StringComparer.OrdinalIgnoreCase))
-                                portablePaths.Add(port);
-                        }
-
-                        long totalBytes = 0;
-                        int fileCount = 0;
-                        CalculateGameSize(validFiles, currentConfig, out totalBytes, out fileCount);
-
-                        string safeId = SanitizeFileName(currentGame).ToLower().Replace(' ', '_').Replace(':', '_').Replace('-', '_');
-                        bool already = currentConfig != null && currentConfig.items != null && currentConfig.items.Any(it =>
-                            it.name.Equals(currentGame, StringComparison.OrdinalIgnoreCase) ||
-                            it.id.Equals(safeId, StringComparison.OrdinalIgnoreCase) ||
-                            (it.paths.Count > 0 && portablePaths.Count > 0 && it.paths.Any(ip => portablePaths.Any(pp => ip.Equals(pp, StringComparison.OrdinalIgnoreCase))))
-                        );
-
-                        foundGames[currentGame] = new DetectedGame
-                        {
-                            id = safeId,
-                            name = currentGame,
-                            totalBytes = totalBytes,
-                            fileCount = fileCount,
-                            paths = portablePaths,
-                            registryKeys = validReg,
-                            alreadyAdded = already,
-                            isSelected = !already
-                        };
-
-                        currentFiles.Clear();
-                        currentReg.Clear();
-                        currentInstallDirs.Clear();
-                        currentCloudSteam = false;
-                        currentCloudEpic = false;
-                        currentCloudGog = false;
-                        currentCloudOrigin = false;
-                        currentCloudUplay = false;
-                    };
 
                     using (var reader = new StreamReader(manifestPath, Encoding.UTF8))
                     {
@@ -2471,12 +3012,17 @@ namespace ClearCoreApp
 
                             if (line[0] != ' ' && line.EndsWith(":"))
                             {
-                                evaluateCurrentGame();
-                                currentGame = line.Substring(0, line.Length - 1).Trim('"', '\'', ' ');
+                                if (cur != null && !string.IsNullOrEmpty(cur.Name))
+                                    entries.Add(cur);
+                                cur = new ManifestGameEntry
+                                {
+                                    Name = line.Substring(0, line.Length - 1).Trim('"', '\'', ' ')
+                                };
                                 currentSection = null;
                                 continue;
                             }
 
+                            if (cur == null) continue;
                             string trimmed = line.Trim();
                             if (trimmed == "files:") { currentSection = "files"; continue; }
                             if (trimmed == "registry:") { currentSection = "registry"; continue; }
@@ -2492,95 +3038,210 @@ namespace ClearCoreApp
 
                             if (currentSection == "cloud")
                             {
-                                if (trimmed.StartsWith("steam:", StringComparison.OrdinalIgnoreCase)) currentCloudSteam = true;
-                                else if (trimmed.StartsWith("epic:", StringComparison.OrdinalIgnoreCase)) currentCloudEpic = true;
-                                else if (trimmed.StartsWith("gog:", StringComparison.OrdinalIgnoreCase)) currentCloudGog = true;
-                                else if (trimmed.StartsWith("origin:", StringComparison.OrdinalIgnoreCase)) currentCloudOrigin = true;
-                                else if (trimmed.StartsWith("uplay:", StringComparison.OrdinalIgnoreCase)) currentCloudUplay = true;
+                                int colonIdx = trimmed.IndexOf(':');
+                                if (colonIdx > 0)
+                                {
+                                    string storeKey = trimmed.Substring(0, colonIdx).Trim().ToLowerInvariant();
+                                    string storeVal = trimmed.Substring(colonIdx + 1).Trim().ToLowerInvariant();
+                                    if (storeVal == "true" &&
+                                        (storeKey == "steam" || storeKey == "epic" || storeKey == "gog" || storeKey == "origin" || storeKey == "uplay") &&
+                                        !cur.CloudStores.Contains(storeKey))
+                                    {
+                                        cur.CloudStores.Add(storeKey);
+                                    }
+                                }
                             }
                             else if (currentSection == "installDir" && trimmed.EndsWith(":"))
                             {
                                 string idir = trimmed.Substring(0, trimmed.Length - 1).Trim('"', '\'', ' ');
                                 if (!string.IsNullOrEmpty(idir) && !idir.StartsWith("<") && !idir.Contains(":"))
                                 {
-                                    if (!currentInstallDirs.Contains(idir, StringComparer.OrdinalIgnoreCase))
-                                        currentInstallDirs.Add(idir);
+                                    if (!cur.InstallDirs.Contains(idir, StringComparer.OrdinalIgnoreCase))
+                                        cur.InstallDirs.Add(idir);
                                 }
                             }
                             else if (currentSection == "files" && trimmed.EndsWith(":"))
                             {
                                 string rawPath = trimmed.Substring(0, trimmed.Length - 1).Trim('"', '\'', ' ');
-                                if (rawPath.Contains("<osUserName>")) rawPath = rawPath.Replace("<osUserName>", userName);
-                                if (rawPath.Contains("<home>")) rawPath = rawPath.Replace("<home>", home);
-                                if (rawPath.Contains("<winDocuments>")) rawPath = rawPath.Replace("<winDocuments>", docs);
-                                if (rawPath.Contains("<winAppData>")) rawPath = rawPath.Replace("<winAppData>", appData);
-                                if (rawPath.Contains("<winLocalAppData>")) rawPath = rawPath.Replace("<winLocalAppData>", localAppData);
-                                if (rawPath.Contains("<winProgramData>")) rawPath = rawPath.Replace("<winProgramData>", progData);
-                                if (rawPath.Contains("<winLocalAppDataLow>")) rawPath = rawPath.Replace("<winLocalAppDataLow>", localAppLow);
-
-                                rawPath = rawPath.Replace('/', '\\');
-
-                                if (rawPath.Contains("<base>"))
-                                {
-                                    var candidatesDirs = new List<string>(currentInstallDirs);
-                                    if (!candidatesDirs.Contains(currentGame, StringComparer.OrdinalIgnoreCase))
-                                        candidatesDirs.Add(currentGame);
-
-                                    foreach (var common in steamCommonDirs)
-                                    {
-                                        foreach (var idir in candidatesDirs)
-                                        {
-                                            string gameRoot = Path.Combine(common, idir);
-                                            if (Directory.Exists(gameRoot))
-                                            {
-                                                string resolved = rawPath.Replace("<base>", gameRoot);
-                                                CheckAndAddResolvedPath(resolved, currentFiles);
-                                            }
-                                        }
-                                    }
-                                }
-                                else if (rawPath.Contains("<storeUserId>"))
-                                {
-                                    string p = rawPath.Replace("<root>", steamPath ?? "");
-                                    int idx = p.IndexOf("<storeUserId>", StringComparison.OrdinalIgnoreCase);
-                                    if (idx >= 0)
-                                    {
-                                        string prefix = p.Substring(0, idx).TrimEnd('\\');
-                                        string suffix = p.Substring(idx + "<storeUserId>".Length).TrimStart('\\');
-                                        if (Directory.Exists(prefix))
-                                        {
-                                            try
-                                            {
-                                                foreach (var sub in Directory.GetDirectories(prefix))
-                                                {
-                                                    string b = Path.GetFileName(sub);
-                                                    if (b == "0" || b == "anonymous") continue;
-                                                    string resolved = string.IsNullOrEmpty(suffix) ? sub : Path.Combine(sub, suffix);
-                                                    CheckAndAddResolvedPath(resolved, currentFiles);
-                                                }
-                                            }
-                                            catch { }
-                                        }
-                                    }
-                                }
-                                else if (!rawPath.Contains("<") && !rawPath.Contains(">"))
-                                {
-                                    CheckAndAddResolvedPath(rawPath, currentFiles);
-                                }
+                                if (!string.IsNullOrEmpty(rawPath))
+                                    cur.RawFiles.Add(rawPath);
                             }
                             else if (currentSection == "registry" && trimmed.EndsWith(":"))
                             {
                                 string rawKey = trimmed.Substring(0, trimmed.Length - 1).Trim('"', '\'', ' ');
-                                string norm = NormalizeRegistryKey(rawKey);
-                                if (RegistryKeyExists(norm))
-                                {
-                                    if (!currentReg.Contains(norm, StringComparer.OrdinalIgnoreCase))
-                                        currentReg.Add(norm);
-                                }
+                                if (!string.IsNullOrEmpty(rawKey))
+                                    cur.RawRegistry.Add(rawKey);
                             }
                         }
-                        evaluateCurrentGame();
+                        if (cur != null && !string.IsNullOrEmpty(cur.Name))
+                            entries.Add(cur);
                     }
+
+                    int maxThreads = (currentConfig != null && currentConfig.overrideMaxThreads)
+                        ? Math.Max(1, Math.Min(2, Environment.ProcessorCount / 2))
+                        : Math.Max(1, Environment.ProcessorCount);
+
+                    var syncLock = new object();
+                    var parallelOpts = new ParallelOptions { MaxDegreeOfParallelism = maxThreads };
+
+                    Parallel.ForEach(entries, parallelOpts, entry =>
+                    {
+                        if (currentConfig != null && entry.CloudStores.Count > 0)
+                        {
+                            if (currentConfig.cloudExcludeSteam && entry.CloudStores.Contains("steam")) return;
+                            if (currentConfig.cloudExcludeEpic && entry.CloudStores.Contains("epic")) return;
+                            if (currentConfig.cloudExcludeGOG && entry.CloudStores.Contains("gog")) return;
+                            if (currentConfig.cloudExcludeOrigin && entry.CloudStores.Contains("origin")) return;
+                            if (currentConfig.cloudExcludeUplay && entry.CloudStores.Contains("uplay")) return;
+                        }
+
+                        var rawDetectedFiles = new List<string>();
+                        foreach (var rawPathTemplate in entry.RawFiles)
+                        {
+                            string rawPath = rawPathTemplate;
+                            if (rawPath.Contains("<osUserName>")) rawPath = rawPath.Replace("<osUserName>", userName);
+                            if (rawPath.Contains("<winDocuments>")) rawPath = rawPath.Replace("<winDocuments>", docs);
+                            if (rawPath.Contains("<winSavedGames>")) rawPath = rawPath.Replace("<winSavedGames>", savedGames);
+                            if (rawPath.Contains("<winAppData>")) rawPath = rawPath.Replace("<winAppData>", appData);
+                            if (rawPath.Contains("<winLocalAppData>")) rawPath = rawPath.Replace("<winLocalAppData>", localAppData);
+                            if (rawPath.Contains("<winLocalAppDataLow>")) rawPath = rawPath.Replace("<winLocalAppDataLow>", localAppLow);
+                            if (rawPath.Contains("<winProgramData>")) rawPath = rawPath.Replace("<winProgramData>", progData);
+                            if (rawPath.Contains("<winPublic>")) rawPath = rawPath.Replace("<winPublic>", publicDir);
+                            if (rawPath.Contains("<home>/Saved Games") || rawPath.Contains("<home>\\Saved Games"))
+                            {
+                                rawPath = rawPath.Replace("<home>/Saved Games", savedGames).Replace("<home>\\Saved Games", savedGames);
+                            }
+                            if (rawPath.Contains("<home>/AppData/LocalLow") || rawPath.Contains("<home>\\AppData\\LocalLow"))
+                            {
+                                rawPath = rawPath.Replace("<home>/AppData/LocalLow", localAppLow).Replace("<home>\\AppData\\LocalLow", localAppLow);
+                            }
+                            if (rawPath.Contains("<home>")) rawPath = rawPath.Replace("<home>", home);
+
+                            rawPath = rawPath.Replace('/', '\\');
+
+                            if (rawPath.Contains("<base>"))
+                            {
+                                var candidatesDirs = new List<string>(entry.InstallDirs);
+                                if (!candidatesDirs.Contains(entry.Name, StringComparer.OrdinalIgnoreCase))
+                                    candidatesDirs.Add(entry.Name);
+
+                                foreach (var baseRoot in gameInstallBases)
+                                {
+                                    foreach (var idir in candidatesDirs)
+                                    {
+                                        string gameRoot = Path.Combine(baseRoot, idir);
+                                        if (Directory.Exists(gameRoot))
+                                        {
+                                            string resolved = rawPath.Replace("<base>", gameRoot);
+                                            CheckAndAddResolvedPath(resolved, rawDetectedFiles);
+                                        }
+                                    }
+                                }
+                            }
+                            else if (rawPath.Contains("<storeUserId>"))
+                            {
+                                int idx = rawPath.IndexOf("<storeUserId>", StringComparison.OrdinalIgnoreCase);
+                                if (idx >= 0)
+                                {
+                                    string prefixTpl = rawPath.Substring(0, idx).TrimEnd('\\');
+                                    string suffix = rawPath.Substring(idx + "<storeUserId>".Length).TrimStart('\\');
+                                    var prefixCandidates = new List<string>();
+                                    if (prefixTpl.IndexOf("<root>\\userdata", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    {
+                                        foreach (var ud in steamUserdataDirs)
+                                        {
+                                            string pfx = ReplaceCaseInsensitive(prefixTpl, "<root>\\userdata", ud);
+                                            if (!prefixCandidates.Contains(pfx, StringComparer.OrdinalIgnoreCase))
+                                                prefixCandidates.Add(pfx);
+                                        }
+                                    }
+                                    else if (!string.IsNullOrEmpty(steamPath))
+                                    {
+                                        prefixCandidates.Add(prefixTpl.Replace("<root>", steamPath));
+                                    }
+
+                                    foreach (var prefix in prefixCandidates)
+                                    {
+                                        if (string.IsNullOrEmpty(prefix) || !Directory.Exists(prefix)) continue;
+                                        try
+                                        {
+                                            foreach (var sub in Directory.GetDirectories(prefix))
+                                            {
+                                                string b = Path.GetFileName(sub);
+                                                if (b == "0" || b == "anonymous") continue;
+                                                string resolved = string.IsNullOrEmpty(suffix) ? sub : Path.Combine(sub, suffix);
+                                                CheckAndAddResolvedPath(resolved, rawDetectedFiles);
+                                            }
+                                        }
+                                        catch (Exception uex) { Log("Ошибка чтения Steam userdata (" + prefix + "): " + uex.Message); }
+                                    }
+                                }
+                            }
+                            else if (!rawPath.Contains("<") && !rawPath.Contains(">"))
+                            {
+                                CheckAndAddResolvedPath(rawPath, rawDetectedFiles);
+                            }
+                        }
+
+                        var validFiles = new List<string>();
+                        foreach (var f in rawDetectedFiles)
+                        {
+                            if (!IsPathExcluded(f, currentConfig) && !validFiles.Contains(f, StringComparer.OrdinalIgnoreCase))
+                                validFiles.Add(f);
+                        }
+
+                        var validReg = new List<string>();
+                        foreach (var rawKey in entry.RawRegistry)
+                        {
+                            string norm = NormalizeRegistryKey(rawKey);
+                            if (!IsRegistryExcluded(norm, currentConfig) && RegistryKeyExists(norm) &&
+                                !validReg.Contains(norm, StringComparer.OrdinalIgnoreCase))
+                            {
+                                validReg.Add(norm);
+                            }
+                        }
+
+                        if (validFiles.Count == 0 && validReg.Count == 0) return;
+
+                        var collapsed = CollapsePaths(validFiles);
+                        var portablePaths = new List<string>();
+                        foreach (var p in collapsed)
+                        {
+                            string port = ConvertToPortablePath(p);
+                            if (!portablePaths.Contains(port, StringComparer.OrdinalIgnoreCase))
+                                portablePaths.Add(port);
+                        }
+
+                        long totalBytes = 0;
+                        int fileCount = 0;
+                        CalculateGameSize(validFiles, currentConfig, out totalBytes, out fileCount);
+                        if (fileCount == 0 && validReg.Count == 0) return;
+
+                        string safeId = SanitizeFileName(entry.Name).ToLower().Replace(' ', '_').Replace(':', '_').Replace('-', '_');
+                        bool already = currentConfig != null && currentConfig.items != null && currentConfig.items.Any(it =>
+                            it.name.Equals(entry.Name, StringComparison.OrdinalIgnoreCase) ||
+                            it.id.Equals(safeId, StringComparison.OrdinalIgnoreCase) ||
+                            (it.paths != null && it.paths.Count > 0 && portablePaths.Count > 0 && it.paths.Any(ip => portablePaths.Any(pp => ip.Equals(pp, StringComparison.OrdinalIgnoreCase))))
+                        );
+
+                        var dg = new DetectedGame
+                        {
+                            id = safeId,
+                            name = entry.Name,
+                            totalBytes = totalBytes,
+                            fileCount = fileCount,
+                            paths = portablePaths,
+                            registryKeys = validReg,
+                            cloudStores = new List<string>(entry.CloudStores),
+                            alreadyAdded = already,
+                            isSelected = !already
+                        };
+
+                        lock (syncLock)
+                        {
+                            foundGames[entry.Name] = dg;
+                        }
+                    });
                 }
                 catch (Exception ex)
                 {
@@ -2603,16 +3264,7 @@ namespace ClearCoreApp
 
         private static string ConvertToPortablePath(string path, string localApp, string appData, string userProf)
         {
-            if (string.IsNullOrEmpty(path)) return path;
-            if (!string.IsNullOrEmpty(localApp) && path.StartsWith(localApp + "Low", StringComparison.OrdinalIgnoreCase))
-                return "%LOCALAPPDATA%Low" + path.Substring(localApp.Length + 3);
-            if (!string.IsNullOrEmpty(localApp) && path.StartsWith(localApp, StringComparison.OrdinalIgnoreCase))
-                return "%LOCALAPPDATA%" + path.Substring(localApp.Length);
-            if (!string.IsNullOrEmpty(appData) && path.StartsWith(appData, StringComparison.OrdinalIgnoreCase))
-                return "%APPDATA%" + path.Substring(appData.Length);
-            if (!string.IsNullOrEmpty(userProf) && path.StartsWith(userProf, StringComparison.OrdinalIgnoreCase))
-                return "%USERPROFILE%" + path.Substring(userProf.Length);
-            return path;
+            return ConvertToPortablePath(path);
         }
 
         private static void CheckAndAddResolvedPath(string candidate, List<string> list)
@@ -2777,9 +3429,9 @@ namespace ClearCoreApp
 
         private static void DiscoverStandardGameFolders(Dictionary<string, DetectedGame> foundGames, AppConfig currentConfig, string home, string docs, string localApp, string appData)
         {
-            // 1. Saved Games
-            string savedGamesDir = Path.Combine(home, "Saved Games");
-            if (Directory.Exists(savedGamesDir))
+            // 1. Saved Games (через Shell Known Folders API)
+            string savedGamesDir = GetKnownSavedGamesPath();
+            if (!string.IsNullOrEmpty(savedGamesDir) && Directory.Exists(savedGamesDir))
             {
                 try
                 {
@@ -2795,7 +3447,7 @@ namespace ClearCoreApp
                         if (count == 0) continue;
 
                         string safeId = SanitizeFileName(gName).ToLower().Replace(' ', '_').Replace(':', '_').Replace('-', '_');
-                        string portable = ConvertToPortablePath(dir, localApp, appData, home);
+                        string portable = ConvertToPortablePath(dir);
                         bool already = currentConfig != null && currentConfig.items != null && currentConfig.items.Any(it =>
                             it.name.Equals(gName, StringComparison.OrdinalIgnoreCase) ||
                             it.id.Equals(safeId, StringComparison.OrdinalIgnoreCase) ||
@@ -2815,12 +3467,12 @@ namespace ClearCoreApp
                         };
                     }
                 }
-                catch { }
+                catch (Exception ex) { Log("Ошибка сканирования Saved Games: " + ex.Message); }
             }
 
-            // 2. Documents\My Games
-            string myGamesDir = Path.Combine(docs, "My Games");
-            if (Directory.Exists(myGamesDir))
+            // 2. Documents\My Games (учитывает перенос Documents и OneDrive)
+            string myGamesDir = !string.IsNullOrEmpty(docs) ? Path.Combine(docs, "My Games") : "";
+            if (!string.IsNullOrEmpty(myGamesDir) && Directory.Exists(myGamesDir))
             {
                 try
                 {
@@ -2836,7 +3488,7 @@ namespace ClearCoreApp
                         if (count == 0) continue;
 
                         string safeId = SanitizeFileName(gName).ToLower().Replace(' ', '_').Replace(':', '_').Replace('-', '_');
-                        string portable = ConvertToPortablePath(dir, localApp, appData, home);
+                        string portable = ConvertToPortablePath(dir);
                         bool already = currentConfig != null && currentConfig.items != null && currentConfig.items.Any(it =>
                             it.name.Equals(gName, StringComparison.OrdinalIgnoreCase) ||
                             it.id.Equals(safeId, StringComparison.OrdinalIgnoreCase) ||
@@ -2856,7 +3508,7 @@ namespace ClearCoreApp
                         };
                     }
                 }
-                catch { }
+                catch (Exception ex) { Log("Ошибка сканирования Documents\\My Games: " + ex.Message); }
             }
         }
 
@@ -3018,7 +3670,7 @@ namespace ClearCoreApp
                 if (string.IsNullOrWhiteSpace(rawPath)) continue;
                 try
                 {
-                    string expanded = Environment.ExpandEnvironmentVariables(rawPath).TrimEnd('\\', '/');
+                    string expanded = ExpandPortablePath(rawPath).TrimEnd('\\', '/');
                     if (!Directory.Exists(expanded)) continue;
 
                     string name = Path.GetFileName(expanded);
@@ -3398,46 +4050,124 @@ namespace ClearCoreApp
             Log(string.Format("[OBS] Сохранено внешних медиафайлов/ресурсов: {0}, сторонних плагинов: {1}", savedAssets.Count, pluginList.Count));
         }
 
+        private static string ApplyRedirects(string expandedPath, AppConfig cfg, bool isRestore)
+        {
+            if (string.IsNullOrWhiteSpace(expandedPath) || cfg == null || cfg.redirects == null || cfg.redirects.Count == 0)
+                return expandedPath;
+
+            string normTarget = expandedPath.Replace('/', '\\');
+            var candidates = new List<Tuple<string, string>>();
+            foreach (var rule in cfg.redirects)
+            {
+                if (rule == null || string.IsNullOrWhiteSpace(rule.source) || string.IsNullOrWhiteSpace(rule.target)) continue;
+                string srcNorm = ExpandPortablePath(rule.source).Replace('/', '\\').TrimEnd('\\');
+                string dstNorm = ExpandPortablePath(rule.target).Replace('/', '\\').TrimEnd('\\');
+                if (string.IsNullOrEmpty(srcNorm) || string.IsNullOrEmpty(dstNorm)) continue;
+                if (srcNorm.Equals(dstNorm, StringComparison.OrdinalIgnoreCase)) continue;
+
+                string fromPrefix = (isRestore && cfg.reverseRedirectsOnRestore) ? dstNorm : srcNorm;
+                string toPrefix = (isRestore && cfg.reverseRedirectsOnRestore) ? srcNorm : dstNorm;
+                candidates.Add(new Tuple<string, string>(fromPrefix, toPrefix));
+            }
+
+            foreach (var cand in candidates.OrderByDescending(c => c.Item1.Length))
+            {
+                if (HasPathPrefix(normTarget, cand.Item1))
+                {
+                    string rem = normTarget.Substring(cand.Item1.Length);
+                    string redirected = cand.Item2 + rem;
+                    Log(string.Format(
+                        isRestore && cfg.reverseRedirectsOnRestore ? "[Обратное перенаправление] {0} -> {1}" : "[Перенаправление] {0} -> {1}",
+                        normTarget, redirected));
+                    return redirected;
+                }
+            }
+            return expandedPath;
+        }
+
+        private static string RemapLegacyCrossPcPath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return path;
+            string norm = path.Replace('/', '\\');
+
+            // 1. Если путь указывает на C:\Users\<ДругоеИмя>\... которого нет на этом ПК — переносим в KnownFolders текущего ПК
+            var userMatch = System.Text.RegularExpressions.Regex.Match(norm, @"^[A-Za-z]:\\Users\\([^\\]+)(?:\\(.*))?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (userMatch.Success)
+            {
+                string oldUser = userMatch.Groups[1].Value;
+                string rest = userMatch.Groups[2].Value ?? "";
+                if (!oldUser.Equals("Public", StringComparison.OrdinalIgnoreCase) &&
+                    !oldUser.Equals("Default", StringComparison.OrdinalIgnoreCase) &&
+                    !oldUser.Equals("All Users", StringComparison.OrdinalIgnoreCase))
+                {
+                    string oldProfRoot = norm.Substring(0, norm.Length - rest.Length).TrimEnd('\\');
+                    string curProf = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    if (!string.IsNullOrEmpty(curProf) && !oldProfRoot.Equals(curProf, StringComparison.OrdinalIgnoreCase) && !Directory.Exists(oldProfRoot))
+                    {
+                        if (rest.StartsWith("Documents\\", StringComparison.OrdinalIgnoreCase) || rest.Equals("Documents", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string tail = rest.Length > "Documents".Length ? rest.Substring("Documents".Length) : "";
+                            return GetKnownDocumentsPath() + tail;
+                        }
+                        if (rest.StartsWith("Saved Games\\", StringComparison.OrdinalIgnoreCase) || rest.Equals("Saved Games", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string tail = rest.Length > "Saved Games".Length ? rest.Substring("Saved Games".Length) : "";
+                            return GetKnownSavedGamesPath() + tail;
+                        }
+                        if (rest.StartsWith(@"AppData\Roaming\", StringComparison.OrdinalIgnoreCase) || rest.Equals(@"AppData\Roaming", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string tail = rest.Length > @"AppData\Roaming".Length ? rest.Substring(@"AppData\Roaming".Length) : "";
+                            return Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) + tail;
+                        }
+                        if (rest.StartsWith(@"AppData\LocalLow\", StringComparison.OrdinalIgnoreCase) || rest.Equals(@"AppData\LocalLow", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string tail = rest.Length > @"AppData\LocalLow".Length ? rest.Substring(@"AppData\LocalLow".Length) : "";
+                            return GetKnownLocalAppDataLowPath() + tail;
+                        }
+                        if (rest.StartsWith(@"AppData\Local\", StringComparison.OrdinalIgnoreCase) || rest.Equals(@"AppData\Local", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string tail = rest.Length > @"AppData\Local".Length ? rest.Substring(@"AppData\Local".Length) : "";
+                            return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + tail;
+                        }
+                        return string.IsNullOrEmpty(rest) ? curProf : Path.Combine(curProf, rest);
+                    }
+                }
+            }
+
+            // 2. Если путь указывает на чужую папку Steam userdata\<id>\... которого нет на этом ПК — переносим в активный SteamID3
+            var steamMatch = System.Text.RegularExpressions.Regex.Match(norm, @"^.*\\userdata\\(\d+)(?:\\(.*))?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (steamMatch.Success)
+            {
+                string oldUid = steamMatch.Groups[1].Value;
+                string rest = steamMatch.Groups[2].Value ?? "";
+                string steamPath = GetSteamInstallPath();
+                string curUid = GetActiveSteamUserId(steamPath);
+                if (!string.IsNullOrEmpty(steamPath) && !string.IsNullOrEmpty(curUid))
+                {
+                    string oldUserDir = norm.Substring(0, norm.Length - rest.Length).TrimEnd('\\');
+                    if (!Directory.Exists(oldUserDir) || !oldUid.Equals(curUid, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string targetBase = Path.Combine(steamPath, "userdata", curUid);
+                        return string.IsNullOrEmpty(rest) ? targetBase : Path.Combine(targetBase, rest);
+                    }
+                }
+            }
+
+            return path;
+        }
+
         private static string ResolveRestoreTargetPath(string targetPath, AppConfig cfg, string itemName, out bool shouldSkip)
         {
             shouldSkip = false;
-            if (string.IsNullOrEmpty(targetPath))
+            if (string.IsNullOrWhiteSpace(targetPath))
             {
                 shouldSkip = true;
                 return targetPath;
             }
 
-            if (cfg != null && cfg.redirects != null && cfg.redirects.Count > 0)
-            {
-                string normTarget = targetPath.Replace('/', '\\');
-                foreach (var rule in cfg.redirects)
-                {
-                    if (string.IsNullOrWhiteSpace(rule.source) || string.IsNullOrWhiteSpace(rule.target)) continue;
-                    string srcNorm = Environment.ExpandEnvironmentVariables(rule.source).Replace('/', '\\').TrimEnd('\\');
-                    string dstNorm = Environment.ExpandEnvironmentVariables(rule.target).Replace('/', '\\').TrimEnd('\\');
-
-                    if (cfg.reverseRedirectsOnRestore)
-                    {
-                        if (normTarget.StartsWith(dstNorm, StringComparison.OrdinalIgnoreCase))
-                        {
-                            string rem = normTarget.Substring(dstNorm.Length);
-                            targetPath = srcNorm + rem;
-                            Log(string.Format("[Обратное перенаправление] {0} -> {1}", normTarget, targetPath));
-                            break;
-                        }
-                    }
-                    else
-                    {
-                        if (normTarget.StartsWith(srcNorm, StringComparison.OrdinalIgnoreCase))
-                        {
-                            string rem = normTarget.Substring(srcNorm.Length);
-                            targetPath = dstNorm + rem;
-                            Log(string.Format("[Перенаправление] {0} -> {1}", normTarget, targetPath));
-                            break;
-                        }
-                    }
-                }
-            }
+            targetPath = ExpandPortablePath(targetPath);
+            targetPath = RemapLegacyCrossPcPath(targetPath);
+            targetPath = ApplyRedirects(targetPath, cfg, true);
 
             string driveRoot = Path.GetPathRoot(targetPath);
             if (!string.IsNullOrEmpty(driveRoot) && !Directory.Exists(driveRoot))
@@ -3523,10 +4253,10 @@ namespace ClearCoreApp
                         string srcPath = Path.Combine(assetsRoot, relBackupPath);
 
                         string destPath = originalPath;
-                        if (userProfileChanged && !string.IsNullOrEmpty(portablePath) &&
-                            portablePath.StartsWith("%USERPROFILE%", StringComparison.OrdinalIgnoreCase))
+                        if (!string.IsNullOrEmpty(portablePath) &&
+                            (userProfileChanged || portablePath.IndexOf('%') >= 0))
                         {
-                            destPath = Environment.ExpandEnvironmentVariables(portablePath);
+                            destPath = ExpandPortablePath(portablePath);
                         }
 
                         bool shouldSkip;
@@ -3566,7 +4296,7 @@ namespace ClearCoreApp
                     foreach (var rawPath in item.paths)
                     {
                         bool shouldSkip;
-                        string resolvedCfgDir = ResolveRestoreTargetPath(Environment.ExpandEnvironmentVariables(rawPath), cfg, item.name, out shouldSkip);
+                        string resolvedCfgDir = ResolveRestoreTargetPath(rawPath, cfg, item.name, out shouldSkip);
                         if (shouldSkip || string.IsNullOrEmpty(resolvedCfgDir) || !Directory.Exists(resolvedCfgDir)) continue;
 
                         var jsonDirs = new List<string>
@@ -3610,394 +4340,743 @@ namespace ClearCoreApp
 
         public static void PerformBackup(AppConfig cfg, Action<string, int> progress = null)
         {
-            Log("=== ЗАПУСК РЕЗЕРВНОГО КОПИРОВАНИЯ ===");
-            string storageRoot = GetStorageRoot(cfg);
-            if (!Directory.Exists(storageRoot))
+            if (cfg == null)
             {
-                Directory.CreateDirectory(storageRoot);
+                Log("PerformBackup: передан пустой конфиг, операция отменена.");
+                return;
             }
 
-            int total = cfg.items.Count;
-            int current = 0;
-            long overallBytes = 0;
-            int backedUpCount = 0;
-
-            foreach (var item in cfg.items)
+            System.Threading.Mutex backupMutex = null;
+            bool mutexAcquired = false;
+            try
             {
-                current++;
-                if (!item.enabled)
+                backupMutex = new System.Threading.Mutex(false, @"Local\ClearCore_Backup_Mutex");
+                try
                 {
-                    if (progress != null) progress(string.Format(I18n.CurrentLanguage == "en" ? "Skipping: {0} (disabled)" : "Пропуск: {0} (отключено)", item.name), (current * 100) / total);
-                    continue;
+                    mutexAcquired = backupMutex.WaitOne(0, false);
+                }
+                catch (System.Threading.AbandonedMutexException ex)
+                {
+                    mutexAcquired = true;
+                    Log("Предыдущий процесс бэкапа завершился аварийно (AbandonedMutex): " + ex.Message);
                 }
 
-                if (progress != null) progress(string.Format(I18n.CurrentLanguage == "en" ? "Backing up: {0}..." : "Бэкап: {0}...", item.name), (current * 100) / total);
-
-                string safeName = SanitizeFileName(item.name);
-                string targetDir = Path.Combine(storageRoot, item.type + "s", safeName);
-
-                // Режим onlyConstructive: пропустить, если на диске данные удалены, чтобы сохранить бэкап
-                if (cfg.onlyConstructive && Directory.Exists(targetDir))
+                if (!mutexAcquired)
                 {
-                    try
-                    {
-                        var existingFiles = Directory.GetFiles(targetDir, "*.*", SearchOption.AllDirectories)
-                            .Where(f => !Path.GetFileName(f).StartsWith("_meta") && !f.EndsWith(".bat") && !f.EndsWith(".txt"))
-                            .ToList();
+                    Log("Бэкап уже выполняется в другом экземпляре ClearCore — дублирующий запуск пропущен.");
+                    return;
+                }
 
-                        if (existingFiles.Count > 0)
+                PerformBackupCore(cfg, progress);
+            }
+            finally
+            {
+                if (mutexAcquired && backupMutex != null)
+                {
+                    try { backupMutex.ReleaseMutex(); }
+                    catch (Exception mex) { Log("Ошибка освобождения мьютекса бэкапа: " + mex.Message); }
+                }
+                if (backupMutex != null)
+                {
+                    try { backupMutex.Close(); }
+                    catch (Exception cex) { Log("Ошибка закрытия мьютекса бэкапа: " + cex.Message); }
+                }
+            }
+        }
+
+        private sealed class ArchiveBaselineState
+        {
+            public string fullArchive { get; set; }
+            public int diffCount { get; set; }
+            public Dictionary<string, string> files { get; set; }
+            public ArchiveBaselineState() { files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); }
+        }
+
+        private static Dictionary<string, List<string>> LoadManifestCloudStoresMap()
+        {
+            var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string manifestPath = GetManifestFilePath();
+                if (!File.Exists(manifestPath)) return map;
+
+                string curGame = null;
+                string curSection = null;
+                var curStores = new List<string>();
+
+                using (var sr = new StreamReader(manifestPath, Encoding.UTF8))
+                {
+                    string line;
+                    while ((line = sr.ReadLine()) != null)
+                    {
+                        if (line.Length == 0 || line.StartsWith("#")) continue;
+                        if (line[0] != ' ' && line.EndsWith(":"))
                         {
-                            int liveCount = 0;
-                            foreach (var rp in item.paths)
+                            if (!string.IsNullOrEmpty(curGame) && curStores.Count > 0)
+                                map[curGame] = new List<string>(curStores);
+                            curGame = line.Substring(0, line.Length - 1).Trim('"', '\'', ' ');
+                            curSection = null;
+                            curStores.Clear();
+                            continue;
+                        }
+                        string trimmed = line.Trim();
+                        if (trimmed == "cloud:") { curSection = "cloud"; continue; }
+                        if (line.StartsWith("  ") && !line.StartsWith("    ") && trimmed.EndsWith(":"))
+                        {
+                            curSection = trimmed.Substring(0, trimmed.Length - 1);
+                            continue;
+                        }
+                        if (curSection == "cloud")
+                        {
+                            int ci = trimmed.IndexOf(':');
+                            if (ci > 0)
                             {
-                                string exp = Environment.ExpandEnvironmentVariables(rp);
-                                if (File.Exists(exp)) liveCount++;
-                                else if (Directory.Exists(exp))
+                                string sk = trimmed.Substring(0, ci).Trim().ToLowerInvariant();
+                                string sv = trimmed.Substring(ci + 1).Trim().ToLowerInvariant();
+                                if (sv == "true" && (sk == "steam" || sk == "epic" || sk == "gog" || sk == "origin" || sk == "uplay") &&
+                                    !curStores.Contains(sk))
                                 {
-                                    liveCount += Directory.GetFiles(exp, "*.*", SearchOption.AllDirectories).Length;
+                                    curStores.Add(sk);
                                 }
                             }
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(curGame) && curStores.Count > 0)
+                        map[curGame] = new List<string>(curStores);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка загрузки карты облачных магазинов из манифеста: " + ex.Message);
+            }
+            return map;
+        }
 
-                            int liveRegCount = 0;
-                            if (item.registryKeys != null)
+        private static bool ShouldSkipByCloudExclude(BackupItem item, AppConfig cfg, ref Dictionary<string, List<string>> lazyManifestCloudMap)
+        {
+            if (item == null || cfg == null) return false;
+            if (!cfg.cloudExcludeSteam && !cfg.cloudExcludeEpic && !cfg.cloudExcludeGOG &&
+                !cfg.cloudExcludeOrigin && !cfg.cloudExcludeUplay)
+                return false;
+
+            List<string> stores = item.cloudStores;
+            if ((stores == null || stores.Count == 0) && string.Equals(item.type, "Game", StringComparison.OrdinalIgnoreCase))
+            {
+                if (lazyManifestCloudMap == null)
+                    lazyManifestCloudMap = LoadManifestCloudStoresMap();
+                List<string> mapped;
+                if (lazyManifestCloudMap.TryGetValue(item.name ?? "", out mapped))
+                    stores = mapped;
+            }
+
+            if (stores == null || stores.Count == 0) return false;
+
+            if (cfg.cloudExcludeSteam && stores.Contains("steam")) return true;
+            if (cfg.cloudExcludeEpic && stores.Contains("epic")) return true;
+            if (cfg.cloudExcludeGOG && stores.Contains("gog")) return true;
+            if (cfg.cloudExcludeOrigin && stores.Contains("origin")) return true;
+            if (cfg.cloudExcludeUplay && stores.Contains("uplay")) return true;
+            return false;
+        }
+
+        private static bool DoesItemExistInLatestArchives(string archivesDir, string section, string safeName)
+        {
+            try
+            {
+                if (!Directory.Exists(archivesDir)) return false;
+                string prefix = (section + "/" + safeName + "/").Replace('\\', '/');
+                var fullZips = Directory.GetFiles(archivesDir, "Backup_2*.zip")
+                    .Select(f => new FileInfo(f))
+                    .OrderByDescending(f => f.LastWriteTimeUtc)
+                    .ToList();
+                foreach (var zf in fullZips)
+                {
+                    using (var za = ZipFile.OpenRead(zf.FullName))
+                    {
+                        foreach (var e in za.Entries)
+                        {
+                            if (e.FullName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                             {
-                                foreach (var rk in item.registryKeys)
+                                string fn = Path.GetFileName(e.FullName);
+                                if (!string.IsNullOrEmpty(fn) && !fn.StartsWith("_meta") && !fn.EndsWith(".bat") && !fn.EndsWith(".txt"))
+                                    return true;
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка проверки наличия элемента в архиве: " + ex.Message);
+            }
+            return false;
+        }
+
+        private static void PerformBackupCore(AppConfig cfg, Action<string, int> progress = null)
+        {
+            Log("=== ЗАПУСК РЕЗЕРВНОГО КОПИРОВАНИЯ ===");
+            string storageRoot = GetStorageRoot(cfg);
+            string writeErr;
+            if (!IsDirectoryWritable(storageRoot, out writeErr))
+            {
+                Log(string.Format("ОШИБКА: Папка бэкапов недоступна для записи ({0}): {1}", storageRoot, writeErr));
+                return;
+            }
+
+            string format = string.IsNullOrEmpty(cfg.backupFormat)
+                ? (cfg.createZipArchive ? "both" : "simple")
+                : cfg.backupFormat.Trim().ToLowerInvariant();
+            if (format != "simple" && format != "zip" && format != "both") format = "both";
+            bool saveFolders = (format == "simple" || format == "both");
+            bool createZip = (format == "zip" || format == "both");
+            string archivesDir = Path.Combine(storageRoot, "Archives");
+            string stageRoot = saveFolders ? storageRoot : Path.Combine(storageRoot, "_zip_stage_" + Guid.NewGuid().ToString("N"));
+
+            try
+            {
+                if (!saveFolders && !Directory.Exists(stageRoot))
+                    Directory.CreateDirectory(stageRoot);
+
+                int total = cfg.items.Count > 0 ? cfg.items.Count : 1;
+                int current = 0;
+                long overallBytes = 0;
+                int backedUpCount = 0;
+                Dictionary<string, List<string>> lazyCloudMap = null;
+
+                foreach (var item in cfg.items)
+                {
+                    current++;
+                    if (!item.enabled)
+                    {
+                        if (progress != null) progress(string.Format(I18n.CurrentLanguage == "en" ? "Skipping: {0} (disabled)" : "Пропуск: {0} (отключено)", item.name), (current * 100) / total);
+                        continue;
+                    }
+
+                    if (ShouldSkipByCloudExclude(item, cfg, ref lazyCloudMap))
+                    {
+                        Log(string.Format("[Облачное исключение] Пропуск «{0}»: игра использует облачные сохранения отключённого магазина.", item.name));
+                        if (progress != null) progress(string.Format(I18n.CurrentLanguage == "en" ? "Skipping: {0} (cloud)" : "Пропуск: {0} (облако)", item.name), (current * 100) / total);
+                        continue;
+                    }
+
+                    if (progress != null) progress(string.Format(I18n.CurrentLanguage == "en" ? "Backing up: {0}..." : "Бэкап: {0}...", item.name), (current * 100) / total);
+
+                    string safeName = SanitizeFileName(item.name);
+                    string targetDir = Path.Combine(stageRoot, item.type + "s", safeName);
+                    string persistentDir = Path.Combine(storageRoot, item.type + "s", safeName);
+
+                    // Режим onlyConstructive: пропустить, если на диске данные удалены, чтобы сохранить бэкап
+                    if (cfg.onlyConstructive)
+                    {
+                        bool hasPriorBackup = false;
+                        int priorCount = 0;
+                        try
+                        {
+                            if (Directory.Exists(persistentDir))
+                            {
+                                var existingFiles = Directory.GetFiles(persistentDir, "*.*", SearchOption.AllDirectories)
+                                    .Where(f => !Path.GetFileName(f).StartsWith("_meta") && !f.EndsWith(".bat") && !f.EndsWith(".txt"))
+                                    .ToList();
+                                priorCount = existingFiles.Count;
+                                hasPriorBackup = priorCount > 0;
+                            }
+                            else if (!saveFolders && DoesItemExistInLatestArchives(archivesDir, item.type + "s", safeName))
+                            {
+                                hasPriorBackup = true;
+                                priorCount = 1;
+                            }
+
+                            if (hasPriorBackup)
+                            {
+                                int liveCount = 0;
+                                foreach (var rp in item.paths)
+                                {
+                                    string exp = ApplyRedirects(ExpandPortablePath(rp), cfg, false);
+                                    if (File.Exists(exp))
+                                    {
+                                        if (!IsPathExcluded(exp, cfg)) liveCount++;
+                                    }
+                                    else if (Directory.Exists(exp))
+                                    {
+                                        foreach (var fi in SafeEnumerateFiles(new DirectoryInfo(exp)))
+                                        {
+                                            if (!IsPathExcluded(fi.FullName, cfg)) { liveCount++; break; }
+                                        }
+                                    }
+                                }
+
+                                int liveRegCount = 0;
+                                if (item.registryKeys != null)
+                                {
+                                    foreach (var rk in item.registryKeys)
+                                    {
+                                        if (!IsRegistryExcluded(rk, cfg) && RegistryKeyExists(rk))
+                                            liveRegCount++;
+                                    }
+                                }
+
+                                if (liveCount == 0 && liveRegCount == 0)
+                                {
+                                    Log(string.Format("[onlyConstructive] Пропуск «{0}»: исходные файлы и ключи реестра на диске отсутствуют/удалены. Существующая резервная копия ({1} файлов) сохранена без изменений.", item.name, priorCount));
+                                    if (progress != null) progress(string.Format(I18n.CurrentLanguage == "en" ? "Skipping: {0} (backup preserved)" : "Пропуск: {0} (сохранена копия)", item.name), (current * 100) / total);
+                                    continue;
+                                }
+                            }
+                        }
+                        catch (Exception ocex)
+                        {
+                            Log(string.Format("[onlyConstructive] Предупреждение проверки для «{0}»: {1}", item.name, ocex.Message));
+                        }
+                    }
+
+                    if (!Directory.Exists(targetDir)) Directory.CreateDirectory(targetDir);
+
+                    long itemBytes = 0;
+                    int filesCopied = 0;
+
+                    // 1. Метаданные
+                    try
+                    {
+                        var meta = new Dictionary<string, object>();
+                        meta["name"] = item.name;
+                        meta["type"] = item.type;
+                        meta["id"] = item.id;
+                        meta["paths"] = item.paths;
+                        meta["registryKeys"] = item.registryKeys;
+                        meta["timestamp"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                        string metaJson = new JavaScriptSerializer().Serialize(meta);
+                        File.WriteAllText(Path.Combine(targetDir, "_meta.json"), metaJson, Encoding.UTF8);
+                    }
+                    catch (Exception mex)
+                    {
+                        Log(string.Format("Ошибка записи _meta.json для {0}: {1}", item.name, mex.Message));
+                    }
+
+                    // 2. Копирование файлов и папок (с учётом перенаправлений и расширенных токенов)
+                    foreach (var rawPath in item.paths)
+                    {
+                        string expanded = ApplyRedirects(ExpandPortablePath(rawPath), cfg, false);
+
+                        if (File.Exists(expanded))
+                        {
+                            if (IsPathExcluded(expanded, cfg))
+                            {
+                                Log(string.Format("[Исключение] Пропущен файл: {0}", expanded));
+                                continue;
+                            }
+
+                            try
+                            {
+                                var fi = new FileInfo(expanded);
+                                string destFile = Path.Combine(targetDir, fi.Name);
+                                bool needCopy = true;
+
+                                if (File.Exists(destFile))
+                                {
+                                    var destFi = new FileInfo(destFile);
+                                    if (destFi.Length == fi.Length && destFi.LastWriteTimeUtc >= fi.LastWriteTimeUtc)
+                                    {
+                                        needCopy = false;
+                                    }
+                                }
+
+                                if (needCopy)
+                                {
+                                    if (CopyFileWithRetry(expanded, destFile))
+                                        filesCopied++;
+                                }
+                                itemBytes += fi.Length;
+                            }
+                            catch (Exception ex)
+                            {
+                                Log(string.Format("Ошибка копирования файла {0}: {1}", expanded, ex.Message));
+                            }
+                        }
+                        else if (Directory.Exists(expanded))
+                        {
+                            if (IsPathExcluded(expanded, cfg))
+                            {
+                                Log(string.Format("[Исключение] Пропущена папка: {0}", expanded));
+                                continue;
+                            }
+
+                            try
+                            {
+                                string subFolderName = Path.GetFileName(expanded.TrimEnd('\\', '/'));
+                                string destSubDir = Path.Combine(targetDir, subFolderName);
+                                long dirSize = CopyDirectorySmart(expanded, destSubDir, ref filesCopied, cfg);
+                                itemBytes += dirSize;
+                            }
+                            catch (Exception ex)
+                            {
+                                Log(string.Format("Ошибка копирования папки {0}: {1}", expanded, ex.Message));
+                            }
+                        }
+                    }
+
+                    // 2.5. Внешние медиафайлы и список плагинов OBS Studio
+                    BackupObsAssets(item, targetDir, cfg, ref filesCopied, ref itemBytes);
+
+                    // 3. Экспорт реестра
+                    if (item.registryKeys != null)
+                    {
+                        for (int rIdx = 0; rIdx < item.registryKeys.Count; rIdx++)
+                        {
+                            string rawKey = item.registryKeys[rIdx];
+                            string normKey = NormalizeRegistryKey(rawKey);
+
+                            if (IsRegistryExcluded(normKey, cfg))
+                            {
+                                Log(string.Format("[Исключение] Пропущен реестр: {0}", normKey));
+                                continue;
+                            }
+
+                            string regFileName = string.Format("registry_{0}.reg", SanitizeFileName(normKey.Replace('\\', '_')));
+                            string destRegFile = Path.Combine(targetDir, regFileName);
+
+                            try
+                            {
+                                var psi = new ProcessStartInfo("reg.exe", string.Format("export \"{0}\" \"{1}\" /y", normKey, destRegFile));
+                                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                                psi.CreateNoWindow = true;
+                                using (var p = Process.Start(psi))
+                                {
+                                    p.WaitForExit(5000);
+                                }
+
+                                if (File.Exists(destRegFile))
+                                {
+                                    var rfi = new FileInfo(destRegFile);
+                                    itemBytes += rfi.Length;
+                                    filesCopied++;
+                                    Log(string.Format("Экспорт реестра для {0}: {1} ({2:F2} KB)", item.name, normKey, rfi.Length / 1024.0));
+                                }
+                            }
+                            catch (Exception rex)
+                            {
+                                Log(string.Format("Ошибка экспорта реестра {0}: {1}", normKey, rex.Message));
+                            }
+                        }
+                    }
+
+                    // 4. Генерация понятной инструкции «ИНСТРУКЦИЯ_КУДА_КИДАТЬ.txt» и «ВОССТАНОВИТЬ_ВРУЧНУЮ.bat»
+                    GenerateManualRestoreFiles(item, targetDir);
+
+                    // 5. Сверка целостности копии на диске
+                    try
+                    {
+                        if (Directory.Exists(targetDir))
+                        {
+                            var verifiedFiles = Directory.GetFiles(targetDir, "*", SearchOption.AllDirectories)
+                                .Where(f => !Path.GetFileName(f).StartsWith("ИНСТРУКЦИЯ", StringComparison.OrdinalIgnoreCase)
+                                         && !Path.GetFileName(f).StartsWith("HOW_TO_RESTORE", StringComparison.OrdinalIgnoreCase)
+                                         && !Path.GetFileName(f).StartsWith("ВОССТАНОВИТЬ", StringComparison.OrdinalIgnoreCase)
+                                         && !Path.GetFileName(f).StartsWith("RESTORE_MANUALLY", StringComparison.OrdinalIgnoreCase))
+                                .ToArray();
+                            long verifiedBytes = 0;
+                            foreach (var vf in verifiedFiles)
+                            {
+                                try { verifiedBytes += new FileInfo(vf).Length; }
+                                catch (Exception vex) { Log("Предупреждение чтения размера " + vf + ": " + vex.Message); }
+                            }
+                            Log(string.Format("[Проверка целостности] {0}: файлов в бэкапе = {1}, размер на диске = {2:F2} KB", item.name, verifiedFiles.Length, verifiedBytes / 1024.0));
+                        }
+                    }
+                    catch (Exception cex)
+                    {
+                        Log(string.Format("Ошибка проверки целостности {0}: {1}", item.name, cex.Message));
+                    }
+
+                    item.lastSize = itemBytes;
+                    item.lastBackup = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                    overallBytes += itemBytes;
+                    backedUpCount++;
+                    Log(string.Format("Успешно: {0} ({1:F2} KB, обновлено файлов/реестров: {2})", item.name, itemBytes / 1024.0, filesCopied));
+                }
+
+                // 4.5. Удаление устаревших папок в Storage\Games и Storage\Apps, которых больше нет в конфиге
+                var activeNamesBySection = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    { "Games", new HashSet<string>(StringComparer.OrdinalIgnoreCase) },
+                    { "Apps", new HashSet<string>(StringComparer.OrdinalIgnoreCase) }
+                };
+                var enabledNamesBySection = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
+                {
+                    { "Games", new HashSet<string>(StringComparer.OrdinalIgnoreCase) },
+                    { "Apps", new HashSet<string>(StringComparer.OrdinalIgnoreCase) }
+                };
+                foreach (var cfgItem in cfg.items)
+                {
+                    string sec = cfgItem.type + "s";
+                    string sn = SanitizeFileName(cfgItem.name);
+                    if (!activeNamesBySection.ContainsKey(sec))
+                        activeNamesBySection[sec] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    activeNamesBySection[sec].Add(sn);
+
+                    if (cfgItem.enabled)
+                    {
+                        if (!enabledNamesBySection.ContainsKey(sec))
+                            enabledNamesBySection[sec] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        enabledNamesBySection[sec].Add(sn);
+                    }
+                }
+
+                if (saveFolders)
+                {
+                    foreach (var sec in new[] { "Games", "Apps" })
+                    {
+                        string sectionDir = Path.Combine(storageRoot, sec);
+                        if (!Directory.Exists(sectionDir)) continue;
+                        try
+                        {
+                            foreach (var subDir in Directory.GetDirectories(sectionDir))
+                            {
+                                string dirName = Path.GetFileName(subDir);
+                                if (!activeNamesBySection[sec].Contains(dirName))
                                 {
                                     try
                                     {
-                                        if (rk.StartsWith("HKEY_CURRENT_USER\\", StringComparison.OrdinalIgnoreCase))
-                                        {
-                                            string sub = rk.Substring("HKEY_CURRENT_USER\\".Length);
-                                            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(sub))
-                                            {
-                                                if (k != null) liveRegCount++;
-                                            }
-                                        }
-                                        else if (rk.StartsWith("HKEY_LOCAL_MACHINE\\", StringComparison.OrdinalIgnoreCase))
-                                        {
-                                            string sub = rk.Substring("HKEY_LOCAL_MACHINE\\".Length);
-                                            using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(sub))
-                                            {
-                                                if (k != null) liveRegCount++;
-                                            }
-                                        }
+                                        Directory.Delete(subDir, true);
+                                        Log(string.Format("Удалена устаревшая папка бэкапа (элемент удалён из списка): {0}\\{1}", sec, dirName));
                                     }
-                                    catch { }
+                                    catch (Exception dex)
+                                    {
+                                        Log(string.Format("Не удалось удалить устаревшую папку {0}\\{1}: {2}", sec, dirName, dex.Message));
+                                    }
                                 }
                             }
-
-                            if (liveCount == 0 && liveRegCount == 0)
-                            {
-                                Log(string.Format("[onlyConstructive] Пропуск «{0}»: исходные файлы и ключи реестра на диске отсутствуют/удалены. Существующая резервная копия ({1} файлов) сохранена без изменений.", item.name, existingFiles.Count));
-                                if (progress != null) progress(string.Format(I18n.CurrentLanguage == "en" ? "Skipping: {0} (backup preserved)" : "Пропуск: {0} (сохранена копия)", item.name), (current * 100) / total);
-                                continue;
-                            }
+                        }
+                        catch (Exception sex)
+                        {
+                            Log(string.Format("Ошибка очистки устаревших папок в {0}: {1}", sec, sex.Message));
                         }
                     }
-                    catch { }
                 }
 
-                if (!Directory.Exists(targetDir)) Directory.CreateDirectory(targetDir);
-
-                long itemBytes = 0;
-                int filesCopied = 0;
-
-                // 1. Метаданные
-                try
+                // 5. Создание полного или дифференциального ZIP-архива
+                if (createZip)
                 {
-                    var meta = new Dictionary<string, object>();
-                    meta["name"] = item.name;
-                    meta["type"] = item.type;
-                    meta["id"] = item.id;
-                    meta["paths"] = item.paths;
-                    meta["registryKeys"] = item.registryKeys;
-                    meta["timestamp"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-                    string metaJson = new JavaScriptSerializer().Serialize(meta);
-                    File.WriteAllText(Path.Combine(targetDir, "_meta.json"), metaJson, Encoding.UTF8);
-                }
-                catch { }
-
-                // 2. Копирование файлов и папок
-                foreach (var rawPath in item.paths)
-                {
-                    string expanded = Environment.ExpandEnvironmentVariables(rawPath);
-
-                    if (File.Exists(expanded))
+                    string todayZip = null;
+                    string tempZip = null;
+                    try
                     {
-                        if (IsPathExcluded(expanded, cfg))
-                        {
-                            Log(string.Format("[Исключение] Пропущен файл: {0}", expanded));
-                            continue;
-                        }
+                        if (!Directory.Exists(archivesDir)) Directory.CreateDirectory(archivesDir);
 
                         try
                         {
-                            var fi = new FileInfo(expanded);
-                            string destFile = Path.Combine(targetDir, fi.Name);
-                            bool needCopy = true;
-
-                            if (File.Exists(destFile))
+                            foreach (var staleTmp in Directory.GetFiles(archivesDir, "Backup_*.zip.tmp"))
                             {
-                                var destFi = new FileInfo(destFile);
-                                if (destFi.Length == fi.Length && destFi.LastWriteTimeUtc >= fi.LastWriteTimeUtc)
+                                try
                                 {
-                                    needCopy = false;
+                                    File.Delete(staleTmp);
+                                    Log("Удалён незавершённый временный архив: " + Path.GetFileName(staleTmp));
+                                }
+                                catch (Exception tex)
+                                {
+                                    Log(string.Format("Не удалось удалить временный архив {0}: {1}", Path.GetFileName(staleTmp), tex.Message));
                                 }
                             }
-
-                            if (needCopy)
-                            {
-                                if (CopyFileWithRetry(expanded, destFile))
-                                    filesCopied++;
-                            }
-                            itemBytes += fi.Length;
                         }
-                        catch (Exception ex)
+                        catch (Exception scanEx)
                         {
-                            Log(string.Format("Ошибка копирования файла {0}: {1}", expanded, ex.Message));
-                        }
-                    }
-                    else if (Directory.Exists(expanded))
-                    {
-                        if (IsPathExcluded(expanded, cfg))
-                        {
-                            Log(string.Format("[Исключение] Пропущена папка: {0}", expanded));
-                            continue;
+                            Log("Ошибка сканирования незавершённых .zip.tmp архивов: " + scanEx.Message);
                         }
 
-                        try
-                        {
-                            string subFolderName = Path.GetFileName(expanded.TrimEnd('\\', '/'));
-                            string destSubDir = Path.Combine(targetDir, subFolderName);
-                            long dirSize = CopyDirectorySmart(expanded, destSubDir, ref filesCopied, cfg);
-                            itemBytes += dirSize;
-                        }
-                        catch (Exception ex)
-                        {
-                            Log(string.Format("Ошибка копирования папки {0}: {1}", expanded, ex.Message));
-                        }
-                    }
-                }
-
-                // 2.5. Внешние медиафайлы и список плагинов OBS Studio
-                BackupObsAssets(item, targetDir, cfg, ref filesCopied, ref itemBytes);
-
-                // 3. Экспорт реестра
-                if (item.registryKeys != null)
-                {
-                    for (int rIdx = 0; rIdx < item.registryKeys.Count; rIdx++)
-                    {
-                        string rawKey = item.registryKeys[rIdx];
-                        string normKey = NormalizeRegistryKey(rawKey);
-
-                        if (IsRegistryExcluded(normKey, cfg))
-                        {
-                            Log(string.Format("[Исключение] Пропущен реестр: {0}", normKey));
-                            continue;
-                        }
-
-                        string regFileName = string.Format("registry_{0}.reg", SanitizeFileName(normKey.Replace('\\', '_')));
-                        string destRegFile = Path.Combine(targetDir, regFileName);
-
-                        try
-                        {
-                            var psi = new ProcessStartInfo("reg.exe", string.Format("export \"{0}\" \"{1}\" /y", normKey, destRegFile));
-                            psi.WindowStyle = ProcessWindowStyle.Hidden;
-                            psi.CreateNoWindow = true;
-                            using (var p = Process.Start(psi))
-                            {
-                                p.WaitForExit(5000);
-                            }
-
-                            if (File.Exists(destRegFile))
-                            {
-                                var rfi = new FileInfo(destRegFile);
-                                itemBytes += rfi.Length;
-                                filesCopied++;
-                                Log(string.Format("Экспорт реестра для {0}: {1} ({2:F2} KB)", item.name, normKey, rfi.Length / 1024.0));
-                            }
-                        }
-                        catch (Exception rex)
-                        {
-                            Log(string.Format("Ошибка экспорта реестра {0}: {1}", normKey, rex.Message));
-                        }
-                    }
-                }
-
-                // 4. Генерация понятной инструкции «ИНСТРУКЦИЯ_КУДА_КИДАТЬ.txt» и «ВОССТАНОВИТЬ_ВРУЧНУЮ.bat»
-                GenerateManualRestoreFiles(item, targetDir);
-
-                // 5. Сверка целостности копии на диске
-                try
-                {
-                    if (Directory.Exists(targetDir))
-                    {
-                        var verifiedFiles = Directory.GetFiles(targetDir, "*", SearchOption.AllDirectories)
-                            .Where(f => !Path.GetFileName(f).StartsWith("ИНСТРУКЦИЯ", StringComparison.OrdinalIgnoreCase)
-                                     && !Path.GetFileName(f).StartsWith("HOW_TO_RESTORE", StringComparison.OrdinalIgnoreCase)
-                                     && !Path.GetFileName(f).StartsWith("ВОССТАНОВИТЬ", StringComparison.OrdinalIgnoreCase)
-                                     && !Path.GetFileName(f).StartsWith("RESTORE_MANUALLY", StringComparison.OrdinalIgnoreCase))
-                            .ToArray();
-                        long verifiedBytes = 0;
-                        foreach (var vf in verifiedFiles)
-                        {
-                            try { verifiedBytes += new FileInfo(vf).Length; } catch { }
-                        }
-                        Log(string.Format("[Проверка целостности] {0}: файлов в бэкапе = {1}, размер на диске = {2:F2} KB", item.name, verifiedFiles.Length, verifiedBytes / 1024.0));
-                    }
-                }
-                catch { }
-
-                item.lastSize = itemBytes;
-                item.lastBackup = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-                overallBytes += itemBytes;
-                backedUpCount++;
-                Log(string.Format("Успешно: {0} ({1:F2} KB, обновлено файлов/реестров: {2})", item.name, itemBytes / 1024.0, filesCopied));
-            }
-
-            // 4.5. Удаление устаревших папок в Storage\Games и Storage\Apps, которых больше нет в конфиге
-            var activeNamesBySection = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
-            {
-                { "Games", new HashSet<string>(StringComparer.OrdinalIgnoreCase) },
-                { "Apps", new HashSet<string>(StringComparer.OrdinalIgnoreCase) }
-            };
-            var enabledNamesBySection = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
-            {
-                { "Games", new HashSet<string>(StringComparer.OrdinalIgnoreCase) },
-                { "Apps", new HashSet<string>(StringComparer.OrdinalIgnoreCase) }
-            };
-            foreach (var cfgItem in cfg.items)
-            {
-                string sec = cfgItem.type + "s";
-                string sn = SanitizeFileName(cfgItem.name);
-                if (!activeNamesBySection.ContainsKey(sec))
-                    activeNamesBySection[sec] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                activeNamesBySection[sec].Add(sn);
-
-                if (cfgItem.enabled)
-                {
-                    if (!enabledNamesBySection.ContainsKey(sec))
-                        enabledNamesBySection[sec] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    enabledNamesBySection[sec].Add(sn);
-                }
-            }
-
-            foreach (var sec in new[] { "Games", "Apps" })
-            {
-                string sectionDir = Path.Combine(storageRoot, sec);
-                if (!Directory.Exists(sectionDir)) continue;
-                try
-                {
-                    foreach (var subDir in Directory.GetDirectories(sectionDir))
-                    {
-                        string dirName = Path.GetFileName(subDir);
-                        if (!activeNamesBySection[sec].Contains(dirName))
+                        string baselinePath = Path.Combine(archivesDir, "_full_baseline.json");
+                        ArchiveBaselineState baseline = null;
+                        if (cfg.differentialLimit > 0 && File.Exists(baselinePath))
                         {
                             try
                             {
-                                Directory.Delete(subDir, true);
-                                Log(string.Format("Удалена устаревшая папка бэкапа (элемент удалён из списка): {0}\\{1}", sec, dirName));
+                                var jsBase = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                                baseline = jsBase.Deserialize<ArchiveBaselineState>(File.ReadAllText(baselinePath, Encoding.UTF8));
                             }
-                            catch (Exception dex)
+                            catch (Exception bex)
                             {
-                                Log(string.Format("Не удалось удалить устаревшую папку {0}\\{1}: {2}", sec, dirName, dex.Message));
+                                Log("Не удалось прочитать _full_baseline.json (будет создан полный архив): " + bex.Message);
+                                baseline = null;
                             }
                         }
-                    }
-                }
-                catch { }
-            }
 
-            // 5. Создание архива ZIP
-            // ВАЖНО: пакуем Storage\Games и Storage\Apps напрямую через ZipArchive, БЕЗ промежуточного
-            // копирования в %TEMP%\ClearCore_Pack_<guid>. Иначе длинные имена файлов (например, кэш картинок
-            // gravecord — 222 символа) вместе с ~78-символьным префиксом временной папки превышают лимит
-            // MAX_PATH в 260 символов (.NET Framework), и вся упаковка падала с PathTooLongException.
-            // Имена записей в архиве — относительные: "Games/..." и "Apps/...".
-            if (cfg.createZipArchive)
-            {
-                string todayZip = null;
-                try
-                {
-                    string archivesDir = Path.Combine(storageRoot, "Archives");
-                    if (!Directory.Exists(archivesDir)) Directory.CreateDirectory(archivesDir);
+                        bool isDifferential = cfg.differentialLimit > 0 &&
+                            baseline != null &&
+                            !string.IsNullOrEmpty(baseline.fullArchive) &&
+                            File.Exists(Path.Combine(archivesDir, baseline.fullArchive)) &&
+                            baseline.diffCount < cfg.differentialLimit &&
+                            baseline.files != null;
 
-                    todayZip = Path.Combine(archivesDir, string.Format("Backup_{0:yyyy-MM-dd_HH-mm-ss}.zip", DateTime.Now));
-                    if (progress != null) progress(I18n.CurrentLanguage == "en" ? "Packing into ZIP archive..." : "Упаковка в ZIP-архив...", 95);
+                        string stamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
+                        todayZip = Path.Combine(archivesDir, isDifferential
+                            ? string.Format("Backup_Diff_{0}.zip", stamp)
+                            : string.Format("Backup_{0}.zip", stamp));
+                        tempZip = todayZip + ".tmp";
 
-                    if (File.Exists(todayZip))
-                    {
-                        try { File.Delete(todayZip); } catch { }
-                    }
-
-                    int entriesAdded = 0;
-                    int entriesSkipped = 0;
-
-                    using (var zipStream = new FileStream(todayZip, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
-                    using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Create))
-                    {
-                        string[] sections = { "Games", "Apps" };
-                        foreach (var section in sections)
+                        if (progress != null)
                         {
-                            string sectionSrc = Path.Combine(storageRoot, section);
-                            if (!Directory.Exists(sectionSrc)) continue;
+                            progress(isDifferential
+                                ? (I18n.CurrentLanguage == "en" ? "Packing differential ZIP archive..." : "Упаковка дифференциального ZIP-архива...")
+                                : (I18n.CurrentLanguage == "en" ? "Packing into ZIP archive..." : "Упаковка в ZIP-архив..."), 95);
+                        }
 
-                            HashSet<string> allowedDirs = enabledNamesBySection.ContainsKey(section)
-                                ? enabledNamesBySection[section]
-                                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        if (File.Exists(tempZip))
+                        {
+                            try { File.Delete(tempZip); }
+                            catch (Exception dex) { Log(string.Format("Не удалось удалить старый временный файл {0}: {1}", tempZip, dex.Message)); }
+                        }
 
-                            foreach (var itemDir in Directory.GetDirectories(sectionSrc))
+                        int entriesAdded = 0;
+                        int entriesSkipped = 0;
+                        var newFullFilesMap = isDifferential ? null : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+                        using (var zipStream = new FileStream(tempZip, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
+                        using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Create))
+                        {
+                            if (isDifferential)
                             {
-                                string itemDirName = Path.GetFileName(itemDir);
-                                if (!allowedDirs.Contains(itemDirName)) continue;
-
-                                foreach (var file in Directory.GetFiles(itemDir, "*", SearchOption.AllDirectories))
+                                var metaEntry = zip.CreateEntry("_diff_meta.json", CompressionLevel.Fastest);
+                                using (var sw = new StreamWriter(metaEntry.Open(), Encoding.UTF8))
                                 {
-                                    string entryName = (section + "/" + file.Substring(sectionSrc.Length)
-                                        .TrimStart('\\', '/')).Replace('\\', '/');
-                                    try
+                                    var metaObj = new Dictionary<string, object>();
+                                    metaObj["baseFullArchive"] = baseline.fullArchive;
+                                    metaObj["createdUtc"] = DateTime.UtcNow.ToString("o");
+                                    sw.Write(new JavaScriptSerializer().Serialize(metaObj));
+                                }
+                            }
+
+                            string[] sections = { "Games", "Apps" };
+                            foreach (var section in sections)
+                            {
+                                string sectionSrc = Path.Combine(stageRoot, section);
+                                if (!Directory.Exists(sectionSrc)) continue;
+
+                                HashSet<string> allowedDirs = enabledNamesBySection.ContainsKey(section)
+                                    ? enabledNamesBySection[section]
+                                    : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                                foreach (var itemDir in Directory.GetDirectories(sectionSrc))
+                                {
+                                    string itemDirName = Path.GetFileName(itemDir);
+                                    if (!allowedDirs.Contains(itemDirName)) continue;
+
+                                    foreach (var file in Directory.GetFiles(itemDir, "*", SearchOption.AllDirectories))
                                     {
-                                        zip.CreateEntryFromFile(file, entryName, CompressionLevel.Fastest);
-                                        entriesAdded++;
-                                    }
-                                    catch (Exception fex)
-                                    {
-                                        // Один «плохой» файл (слишком длинный путь, занят другим процессом и т.п.)
-                                        // больше не ломает весь архив — пропускаем его и пишем в лог.
-                                        entriesSkipped++;
-                                        Log(string.Format("ZIP: пропущен файл ({0}): {1}", fex.Message, file));
+                                        string entryName = (section + "/" + file.Substring(sectionSrc.Length)
+                                            .TrimStart('\\', '/')).Replace('\\', '/');
+                                        try
+                                        {
+                                            var fi = new FileInfo(file);
+                                            string sig = fi.Length + ":" + fi.LastWriteTimeUtc.Ticks;
+
+                                            if (isDifferential)
+                                            {
+                                                string prevSig;
+                                                if (baseline.files.TryGetValue(entryName, out prevSig) && prevSig == sig)
+                                                    continue;
+                                            }
+                                            else
+                                            {
+                                                newFullFilesMap[entryName] = sig;
+                                            }
+
+                                            zip.CreateEntryFromFile(file, entryName, CompressionLevel.Fastest);
+                                            entriesAdded++;
+                                        }
+                                        catch (Exception fex)
+                                        {
+                                            entriesSkipped++;
+                                            Log(string.Format("ZIP: пропущен файл ({0}): {1}", fex.Message, file));
+                                        }
                                     }
                                 }
                             }
                         }
+
+                        if (isDifferential && entriesAdded == 0)
+                        {
+                            try { if (File.Exists(tempZip)) File.Delete(tempZip); }
+                            catch (Exception dex) { Log("Не удалось удалить пустой diff-архив: " + dex.Message); }
+                            tempZip = null;
+                            Log("Дифференциальный бэкап: изменений с последнего полного архива не обнаружено, создание пустого архива пропущено.");
+                        }
+                        else
+                        {
+                            if (File.Exists(todayZip)) File.Delete(todayZip);
+                            File.Move(tempZip, todayZip);
+                            tempZip = null;
+
+                            if (isDifferential)
+                            {
+                                baseline.diffCount++;
+                                try
+                                {
+                                    var jsSave = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                                    File.WriteAllText(baselinePath, jsSave.Serialize(baseline), Encoding.UTF8);
+                                }
+                                catch (Exception bex) { Log("Ошибка обновления _full_baseline.json: " + bex.Message); }
+                                Log(string.Format("Создан дифференциальный ZIP-архив: {0} (база: {1}, файлов: {2}, пропущено: {3})", todayZip, baseline.fullArchive, entriesAdded, entriesSkipped));
+                            }
+                            else
+                            {
+                                if (cfg.differentialLimit > 0)
+                                {
+                                    var nextBaseline = new ArchiveBaselineState
+                                    {
+                                        fullArchive = Path.GetFileName(todayZip),
+                                        diffCount = 0,
+                                        files = newFullFilesMap
+                                    };
+                                    try
+                                    {
+                                        var jsSave = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                                        File.WriteAllText(baselinePath, jsSave.Serialize(nextBaseline), Encoding.UTF8);
+                                    }
+                                    catch (Exception bex) { Log("Ошибка сохранения _full_baseline.json: " + bex.Message); }
+                                }
+                                Log(string.Format("Создан полный ZIP-архив: {0} (файлов: {1}, пропущено: {2})", todayZip, entriesAdded, entriesSkipped));
+                            }
+
+                            CleanOldArchives(archivesDir, cfg.maxZipArchivesToKeep);
+                        }
                     }
-
-                    Log(string.Format("Создан ZIP-архив: {0} (файлов: {1}, пропущено: {2})", todayZip, entriesAdded, entriesSkipped));
-
-                    CleanOldArchives(archivesDir, cfg.maxZipArchivesToKeep);
-                }
-                catch (Exception ex)
-                {
-                    Log("Ошибка создания ZIP архива: " + ex.Message);
-                    if (todayZip != null)
+                    catch (Exception ex)
                     {
-                        try { if (File.Exists(todayZip)) File.Delete(todayZip); } catch { }
+                        Log("Ошибка создания ZIP архива: " + ex.Message);
+                        if (tempZip != null)
+                        {
+                            try
+                            {
+                                if (File.Exists(tempZip)) File.Delete(tempZip);
+                            }
+                            catch (Exception dex)
+                            {
+                                Log("Не удалось удалить повреждённый временный архив " + tempZip + ": " + dex.Message);
+                            }
+                        }
                     }
                 }
-            }
 
-            // 6. Облачная синхронизация Rclone (если включена и настроена)
-            if (cfg.syncCloudOnBackup && !string.IsNullOrEmpty(cfg.rcloneRemote))
+                // 6. Облачная синхронизация Rclone (если включена и настроена)
+                if (cfg.syncCloudOnBackup && !string.IsNullOrWhiteSpace(cfg.rcloneRemote) && !cfg.rcloneRemote.Trim().StartsWith("("))
+                {
+                    if (progress != null) progress(I18n.CurrentLanguage == "en" ? "Syncing with cloud..." : "Синхронизация с облаком...", 98);
+                    SyncCloud(cfg, msg => Log(msg));
+                }
+
+                cfg.lastBackupTime = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                SaveConfig(cfg);
+
+                if (progress != null) progress(I18n.CurrentLanguage == "en" ? "Done! All backups updated." : "Готово! Все резервные копии обновлены.", 100);
+                Log(string.Format("=== БЭКАП ЗАВЕРШЕН. Обработано: {0} элементов, общий размер: {1:F2} MB ===", backedUpCount, overallBytes / (1024.0 * 1024.0)));
+            }
+            finally
             {
-                if (progress != null) progress(I18n.CurrentLanguage == "en" ? "Syncing with cloud..." : "Синхронизация с облаком...", 98);
-                SyncCloud(cfg, msg => Log(msg));
+                if (!saveFolders && Directory.Exists(stageRoot))
+                {
+                    try { Directory.Delete(stageRoot, true); }
+                    catch (Exception stEx) { Log("Не удалось удалить временную папку упаковки ZIP: " + stEx.Message); }
+                }
             }
-
-            cfg.lastBackupTime = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-            SaveConfig(cfg);
-
-            if (progress != null) progress(I18n.CurrentLanguage == "en" ? "Done! All backups updated." : "Готово! Все резервные копии обновлены.", 100);
-            Log(string.Format("=== БЭКАП ЗАВЕРШЕН. Обработано: {0} элементов, общий размер: {1:F2} MB ===", backedUpCount, overallBytes / (1024.0 * 1024.0)));
         }
 
         private static void GenerateManualRestoreFiles(BackupItem item, string targetDir)
@@ -4033,7 +5112,7 @@ namespace ClearCoreApp
                 int pIdx = 1;
                 foreach (var rawPath in item.paths)
                 {
-                    string targetPath = Environment.ExpandEnvironmentVariables(rawPath);
+                    string targetPath = ExpandPortablePath(rawPath);
                     bool isDir = targetPath.EndsWith("\\") || Directory.Exists(targetPath) || !Path.HasExtension(targetPath);
                     string folderOrFileName = Path.GetFileName(targetPath.TrimEnd('\\', '/'));
 
@@ -4183,12 +5262,130 @@ namespace ClearCoreApp
             }
         }
 
+        private static bool ExtractEntriesFromZip(string zipPath, string entryPrefix, string destDir)
+        {
+            bool extractedAny = false;
+            string destFull = Path.GetFullPath(destDir).TrimEnd('\\') + Path.DirectorySeparatorChar;
+            using (var za = ZipFile.OpenRead(zipPath))
+            {
+                foreach (var entry in za.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name)) continue;
+                    if (!entry.FullName.StartsWith(entryPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    string rel = entry.FullName.Substring(entryPrefix.Length).Replace('/', '\\').TrimStart('\\');
+                    if (string.IsNullOrEmpty(rel)) continue;
+
+                    string outPath = Path.GetFullPath(Path.Combine(destDir, rel));
+                    if (!outPath.StartsWith(destFull, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    string parent = Path.GetDirectoryName(outPath);
+                    if (!string.IsNullOrEmpty(parent) && !Directory.Exists(parent))
+                        Directory.CreateDirectory(parent);
+
+                    using (var es = entry.Open())
+                    using (var fs = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        es.CopyTo(fs);
+                    }
+                    try { File.SetLastWriteTimeUtc(outPath, entry.LastWriteTime.UtcDateTime); }
+                    catch (Exception tex) { Log("Предупреждение установки времени из ZIP (" + outPath + "): " + tex.Message); }
+                    extractedAny = true;
+                }
+            }
+            return extractedAny;
+        }
+
+        private static bool ExtractItemFromArchives(string archivesDir, string section, string safeName, string tempExtractDir)
+        {
+            if (string.IsNullOrEmpty(archivesDir) || !Directory.Exists(archivesDir)) return false;
+            try
+            {
+                string prefix = (section + "/" + safeName + "/").Replace('\\', '/');
+                var fullZips = Directory.GetFiles(archivesDir, "Backup_2*.zip")
+                    .Select(f => new FileInfo(f))
+                    .OrderByDescending(f => f.LastWriteTimeUtc)
+                    .ToList();
+
+                FileInfo matchedFull = null;
+                foreach (var fz in fullZips)
+                {
+                    try
+                    {
+                        using (var za = ZipFile.OpenRead(fz.FullName))
+                        {
+                            if (za.Entries.Any(e => !string.IsNullOrEmpty(e.Name) && e.FullName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+                            {
+                                matchedFull = fz;
+                                break;
+                            }
+                        }
+                    }
+                    catch (Exception zex)
+                    {
+                        Log("Ошибка чтения полного архива " + fz.Name + ": " + zex.Message);
+                    }
+                }
+
+                if (matchedFull == null) return false;
+                if (!Directory.Exists(tempExtractDir)) Directory.CreateDirectory(tempExtractDir);
+
+                bool ok = ExtractEntriesFromZip(matchedFull.FullName, prefix, tempExtractDir);
+                Log(string.Format("Извлечена полная копия «{0}» из {1}", safeName, matchedFull.Name));
+
+                var diffZips = Directory.GetFiles(archivesDir, "Backup_Diff_*.zip")
+                    .Select(f => new FileInfo(f))
+                    .Where(f => f.LastWriteTimeUtc >= matchedFull.LastWriteTimeUtc)
+                    .OrderBy(f => f.LastWriteTimeUtc)
+                    .ToList();
+
+                foreach (var dz in diffZips)
+                {
+                    try
+                    {
+                        bool belongsToFull = true;
+                        using (var za = ZipFile.OpenRead(dz.FullName))
+                        {
+                            var metaEntry = za.GetEntry("_diff_meta.json");
+                            if (metaEntry != null)
+                            {
+                                using (var sr = new StreamReader(metaEntry.Open(), Encoding.UTF8))
+                                {
+                                    var meta = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(sr.ReadToEnd());
+                                    if (meta != null && meta.ContainsKey("baseFullArchive") && meta["baseFullArchive"] != null)
+                                    {
+                                        string baseName = meta["baseFullArchive"].ToString();
+                                        belongsToFull = string.Equals(baseName, matchedFull.Name, StringComparison.OrdinalIgnoreCase);
+                                    }
+                                }
+                            }
+                        }
+                        if (belongsToFull && ExtractEntriesFromZip(dz.FullName, prefix, tempExtractDir))
+                        {
+                            Log(string.Format("Наложена дифференциальная копия «{0}» из {1}", safeName, dz.Name));
+                        }
+                    }
+                    catch (Exception dex)
+                    {
+                        Log("Ошибка применения diff-архива " + dz.Name + ": " + dex.Message);
+                    }
+                }
+                return ok;
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка извлечения из архивов для " + safeName + ": " + ex.Message);
+                return false;
+            }
+        }
+
         public static void PerformRestore(AppConfig cfg, List<string> itemIds, Action<string, int> progress = null)
         {
             Log("=== ЗАПУСК ВОССТАНОВЛЕНИЯ ===");
             string storageRoot = GetStorageRoot(cfg);
+            string archivesDir = Path.Combine(storageRoot, "Archives");
 
-            int total = itemIds.Count;
+            int total = itemIds.Count > 0 ? itemIds.Count : 1;
             int current = 0;
 
             foreach (var id in itemIds)
@@ -4210,92 +5407,109 @@ namespace ClearCoreApp
 
                 string safeName = SanitizeFileName(item.name);
                 string backupDir = Path.Combine(storageRoot, item.type + "s", safeName);
+                string tempZipExtractDir = null;
 
                 if (!Directory.Exists(backupDir))
                 {
-                    foreach (var svc in servicesToRestart) ControlWindowsService(svc, true);
-                    Log(string.Format("Папка бэкапа для {0} не найдена: {1}", item.name, backupDir));
-                    continue;
-                }
-
-                try
-                {
-                // 1. Восстановление файлов с адаптацией дисков
-                foreach (var rawPath in item.paths)
-                {
-                    bool shouldSkip;
-                    string targetPath = ResolveRestoreTargetPath(Environment.ExpandEnvironmentVariables(rawPath), cfg, item.name, out shouldSkip);
-                    if (shouldSkip) continue;
-
-                    string itemName = Path.GetFileName(targetPath.TrimEnd('\\', '/'));
-                    string candidateDir = !string.IsNullOrEmpty(itemName) ? Path.Combine(backupDir, itemName) : "";
-                    string candidateFile = !string.IsNullOrEmpty(itemName) ? Path.Combine(backupDir, itemName) : "";
-
-                    bool isDirBackup = (!string.IsNullOrEmpty(candidateDir) && Directory.Exists(candidateDir))
-                        || targetPath.EndsWith("\\")
-                        || Directory.Exists(targetPath)
-                        || (!File.Exists(candidateFile) && !Path.HasExtension(targetPath));
-
-                    if (isDirBackup && (string.IsNullOrEmpty(candidateFile) || !File.Exists(candidateFile)))
+                    tempZipExtractDir = Path.Combine(Path.GetTempPath(), "ClearCore_Restore_" + Guid.NewGuid().ToString("N"));
+                    if (progress != null) progress(I18n.T("RestoreFromZipNotice"), (current * 100) / total);
+                    if (ExtractItemFromArchives(archivesDir, item.type + "s", safeName, tempZipExtractDir))
                     {
-                        string srcDir = (!string.IsNullOrEmpty(candidateDir) && Directory.Exists(candidateDir)) ? candidateDir : backupDir;
-
-                        if (Directory.Exists(srcDir))
-                        {
-                            if (!Directory.Exists(targetPath)) Directory.CreateDirectory(targetPath);
-                            int dummy = 0;
-                            CopyDirectorySmart(srcDir, targetPath, ref dummy);
-                            Log(string.Format("Восстановлена папка: {0} -> {1}", srcDir, targetPath));
-                        }
+                        backupDir = tempZipExtractDir;
                     }
                     else
                     {
-                        string fileName = Path.GetFileName(targetPath);
-                        string srcFile = Path.Combine(backupDir, fileName);
-                        if (!File.Exists(srcFile) && Directory.Exists(backupDir))
-                        {
-                            srcFile = Directory.GetFiles(backupDir, fileName, SearchOption.AllDirectories).FirstOrDefault();
-                        }
-
-                        if (!string.IsNullOrEmpty(srcFile) && File.Exists(srcFile))
-                        {
-                            string parentDir = Path.GetDirectoryName(targetPath);
-                            if (!Directory.Exists(parentDir)) Directory.CreateDirectory(parentDir);
-                            File.Copy(srcFile, targetPath, true);
-                            Log(string.Format("Восстановлен файл: {0} -> {1}", srcFile, targetPath));
-                        }
+                        try { if (Directory.Exists(tempZipExtractDir)) Directory.Delete(tempZipExtractDir, true); }
+                        catch (Exception tex) { Log("Ошибка очистки временной папки восстановления: " + tex.Message); }
+                        foreach (var svc in servicesToRestart) ControlWindowsService(svc, true);
+                        Log(string.Format("Копия для {0} не найдена ни в папке, ни в ZIP-архивах.", item.name));
+                        continue;
                     }
                 }
 
-                // 1.5. Восстановление внешних медиафайлов и адаптация путей профиля для OBS Studio
-                RestoreObsAssets(item, backupDir, cfg);
-
-                // 2. Восстановление реестра из .reg файлов
                 try
                 {
-                    var regFiles = Directory.GetFiles(backupDir, "*.reg");
-                    foreach (var rf in regFiles)
+                    // 1. Восстановление файлов с адаптацией дисков и профилей
+                    foreach (var rawPath in item.paths)
                     {
-                        var psi = new ProcessStartInfo("reg.exe", string.Format("import \"{0}\"", rf));
-                        psi.WindowStyle = ProcessWindowStyle.Hidden;
-                        psi.CreateNoWindow = true;
-                        using (var p = Process.Start(psi))
-                        {
-                            p.WaitForExit(5000);
-                        }
-                        Log(string.Format("Импортирован файл реестра: {0}", Path.GetFileName(rf)));
-                    }
-                }
-                catch (Exception rex)
-                {
-                    Log(string.Format("Ошибка импорта реестра для {0}: {1}", item.name, rex.Message));
-                }
+                        bool shouldSkip;
+                        string targetPath = ResolveRestoreTargetPath(rawPath, cfg, item.name, out shouldSkip);
+                        if (shouldSkip) continue;
 
-                // 3. Автодокачка модов из .index\*.pw.toml (если ранее был включён лёгкий режим модов)
-                RestorePwTomlMods(item, cfg);
+                        string itemName = Path.GetFileName(targetPath.TrimEnd('\\', '/'));
+                        string candidateDir = !string.IsNullOrEmpty(itemName) ? Path.Combine(backupDir, itemName) : "";
+                        string candidateFile = !string.IsNullOrEmpty(itemName) ? Path.Combine(backupDir, itemName) : "";
+
+                        bool isDirBackup = (!string.IsNullOrEmpty(candidateDir) && Directory.Exists(candidateDir))
+                            || targetPath.EndsWith("\\")
+                            || Directory.Exists(targetPath)
+                            || (!File.Exists(candidateFile) && !Path.HasExtension(targetPath));
+
+                        if (isDirBackup && (string.IsNullOrEmpty(candidateFile) || !File.Exists(candidateFile)))
+                        {
+                            string srcDir = (!string.IsNullOrEmpty(candidateDir) && Directory.Exists(candidateDir)) ? candidateDir : backupDir;
+
+                            if (Directory.Exists(srcDir))
+                            {
+                                if (!Directory.Exists(targetPath)) Directory.CreateDirectory(targetPath);
+                                int dummy = 0;
+                                CopyDirectorySmart(srcDir, targetPath, ref dummy);
+                                Log(string.Format("Восстановлена папка: {0} -> {1}", srcDir, targetPath));
+                            }
+                        }
+                        else
+                        {
+                            string fileName = Path.GetFileName(targetPath);
+                            string srcFile = Path.Combine(backupDir, fileName);
+                            if (!File.Exists(srcFile) && Directory.Exists(backupDir))
+                            {
+                                srcFile = Directory.GetFiles(backupDir, fileName, SearchOption.AllDirectories).FirstOrDefault();
+                            }
+
+                            if (!string.IsNullOrEmpty(srcFile) && File.Exists(srcFile))
+                            {
+                                string parentDir = Path.GetDirectoryName(targetPath);
+                                if (!Directory.Exists(parentDir)) Directory.CreateDirectory(parentDir);
+                                File.Copy(srcFile, targetPath, true);
+                                Log(string.Format("Восстановлен файл: {0} -> {1}", srcFile, targetPath));
+                            }
+                        }
+                    }
+
+                    // 1.5. Восстановление внешних медиафайлов и адаптация путей профиля для OBS Studio
+                    RestoreObsAssets(item, backupDir, cfg);
+
+                    // 2. Восстановление реестра из .reg файлов
+                    try
+                    {
+                        var regFiles = Directory.GetFiles(backupDir, "*.reg");
+                        foreach (var rf in regFiles)
+                        {
+                            var psi = new ProcessStartInfo("reg.exe", string.Format("import \"{0}\"", rf));
+                            psi.WindowStyle = ProcessWindowStyle.Hidden;
+                            psi.CreateNoWindow = true;
+                            using (var p = Process.Start(psi))
+                            {
+                                p.WaitForExit(5000);
+                            }
+                            Log(string.Format("Импортирован файл реестра: {0}", Path.GetFileName(rf)));
+                        }
+                    }
+                    catch (Exception rex)
+                    {
+                        Log(string.Format("Ошибка импорта реестра для {0}: {1}", item.name, rex.Message));
+                    }
+
+                    // 3. Автодокачка модов из .index\*.pw.toml (если ранее был включён лёгкий режим модов)
+                    RestorePwTomlMods(item, cfg);
                 }
                 finally
                 {
+                    if (!string.IsNullOrEmpty(tempZipExtractDir) && Directory.Exists(tempZipExtractDir))
+                    {
+                        try { Directory.Delete(tempZipExtractDir, true); }
+                        catch (Exception tex) { Log("Не удалось удалить временную папку распаковки: " + tex.Message); }
+                    }
                     foreach (var svc in servicesToRestart)
                     {
                         ControlWindowsService(svc, true);
@@ -4311,25 +5525,92 @@ namespace ClearCoreApp
         {
             try
             {
-                var zips = Directory.GetFiles(archivesDir, "Backup_*.zip")
+                int safeKeep = Math.Max(1, keepCount);
+                var fullZips = Directory.GetFiles(archivesDir, "Backup_2*.zip")
                     .Select(f => new FileInfo(f))
                     .OrderByDescending(f => f.LastWriteTimeUtc)
                     .ToList();
 
-                if (zips.Count > keepCount)
+                DateTime oldestRemainingFullUtc = DateTime.MinValue;
+                if (fullZips.Count > safeKeep)
                 {
-                    for (int i = keepCount; i < zips.Count; i++)
+                    for (int i = safeKeep; i < fullZips.Count; i++)
                     {
                         try
                         {
-                            zips[i].Delete();
-                            Log("Удален старый архив: " + zips[i].Name);
+                            fullZips[i].Delete();
+                            Log("Удален старый полный архив: " + fullZips[i].Name);
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            Log("Ошибка удаления старого архива " + fullZips[i].Name + ": " + ex.Message);
+                        }
+                    }
+                    oldestRemainingFullUtc = fullZips[safeKeep - 1].LastWriteTimeUtc;
+                }
+                else if (fullZips.Count > 0)
+                {
+                    oldestRemainingFullUtc = fullZips[fullZips.Count - 1].LastWriteTimeUtc;
+                }
+
+                if (oldestRemainingFullUtc > DateTime.MinValue)
+                {
+                    var diffZips = Directory.GetFiles(archivesDir, "Backup_Diff_*.zip")
+                        .Select(f => new FileInfo(f))
+                        .ToList();
+                    foreach (var dz in diffZips)
+                    {
+                        if (dz.LastWriteTimeUtc < oldestRemainingFullUtc)
+                        {
+                            try
+                            {
+                                dz.Delete();
+                                Log("Удален устаревший дифференциальный архив: " + dz.Name);
+                            }
+                            catch (Exception ex)
+                            {
+                                Log("Ошибка удаления diff-архива " + dz.Name + ": " + ex.Message);
+                            }
+                        }
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Log("Ошибка очистки старых архивов: " + ex.Message);
+            }
+        }
+
+        public static bool HasItemChangedSince(BackupItem item, AppConfig cfg, DateTime sinceLocal)
+        {
+            if (item == null || item.paths == null || item.paths.Count == 0) return false;
+            try
+            {
+                foreach (var rawPath in item.paths)
+                {
+                    string expanded = ApplyRedirects(ExpandPortablePath(rawPath), cfg, false);
+                    if (string.IsNullOrEmpty(expanded)) continue;
+                    if (File.Exists(expanded))
+                    {
+                        if (!IsPathExcluded(expanded, cfg) && File.GetLastWriteTime(expanded) > sinceLocal)
+                            return true;
+                    }
+                    else if (Directory.Exists(expanded))
+                    {
+                        foreach (var fi in SafeEnumerateFiles(new DirectoryInfo(expanded)))
+                        {
+                            if (!IsPathExcluded(fi.FullName, cfg) && fi.LastWriteTime > sinceLocal)
+                                return true;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("Ошибка проверки изменений элемента " + item.name + ": " + ex.Message);
+                return true;
+            }
+            return false;
         }
 
         private static bool CopyFileWithRetry(string sourcePath, string destPath, int maxRetries = 3)
@@ -4512,23 +5793,9 @@ namespace ClearCoreApp
 
             foreach (var rawPath in item.paths)
             {
-                string targetRoot = Environment.ExpandEnvironmentVariables(rawPath);
-                if (cfg != null && cfg.redirects != null && cfg.redirects.Count > 0)
-                {
-                    string normTarget = targetRoot.Replace('/', '\\');
-                    foreach (var rule in cfg.redirects)
-                    {
-                        if (string.IsNullOrWhiteSpace(rule.source) || string.IsNullOrWhiteSpace(rule.target)) continue;
-                        string srcNorm = Environment.ExpandEnvironmentVariables(rule.source).Replace('/', '\\').TrimEnd('\\');
-                        string dstNorm = Environment.ExpandEnvironmentVariables(rule.target).Replace('/', '\\').TrimEnd('\\');
-                        if (!cfg.reverseRedirectsOnRestore && normTarget.StartsWith(srcNorm, StringComparison.OrdinalIgnoreCase))
-                        {
-                            targetRoot = dstNorm + normTarget.Substring(srcNorm.Length);
-                            break;
-                        }
-                    }
-                }
-                if (!Directory.Exists(targetRoot)) continue;
+                bool shouldSkip;
+                string targetRoot = ResolveRestoreTargetPath(rawPath, cfg, item.name, out shouldSkip);
+                if (shouldSkip || string.IsNullOrEmpty(targetRoot) || !Directory.Exists(targetRoot)) continue;
 
                 try
                 {
@@ -4546,12 +5813,12 @@ namespace ClearCoreApp
                             string destModPath = Path.Combine(modsDir, fn);
                             if (File.Exists(destModPath)) continue;
 
+                            string tmpDownload = destModPath + ".tmp";
                             try
                             {
-                                string tmpDownload = destModPath + ".tmp";
-                                using (var wc = new System.Net.WebClient())
+                                using (var wc = new TimeoutWebClient(20000))
                                 {
-                                    wc.Headers[System.Net.HttpRequestHeader.UserAgent] = "ClearCore/1.0";
+                                    wc.Headers[System.Net.HttpRequestHeader.UserAgent] = "ClearCore/2.0";
                                     wc.DownloadFile(url, tmpDownload);
                                 }
 
@@ -4578,7 +5845,6 @@ namespace ClearCoreApp
                                 }
                                 else
                                 {
-                                    try { File.Delete(tmpDownload); } catch { }
                                     Log(string.Format("[pw.toml] Несовпадение хэша при загрузке {0}", fn));
                                 }
                             }
@@ -4586,10 +5852,18 @@ namespace ClearCoreApp
                             {
                                 Log(string.Format("[pw.toml] Ошибка загрузки {0}: {1}", fn, dlEx.Message));
                             }
+                            finally
+                            {
+                                try { if (File.Exists(tmpDownload)) File.Delete(tmpDownload); }
+                                catch (Exception dex) { Log("[pw.toml] Не удалось удалить временный файл " + tmpDownload + ": " + dex.Message); }
+                            }
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    Log(string.Format("[pw.toml] Ошибка обхода модов в {0}: {1}", targetRoot, ex.Message));
+                }
             }
         }
 
@@ -4743,25 +6017,40 @@ namespace ClearCoreApp
         public static string ConvertToPortablePath(string fullPath)
         {
             if (string.IsNullOrEmpty(fullPath)) return fullPath;
+            string norm = fullPath.Replace('/', '\\');
+
+            // Steam userdata\<SteamID3>\... -> %STEAM_USERDATA%\<steam-id>\...
+            var stMatch = System.Text.RegularExpressions.Regex.Match(norm, @"^.*\\userdata\\(\d+)(?:\\(.*))?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (stMatch.Success)
+            {
+                string rest = stMatch.Groups[2].Value ?? "";
+                return string.IsNullOrEmpty(rest) ? @"%STEAM_USERDATA%\<steam-id>" : (@"%STEAM_USERDATA%\<steam-id>\" + rest);
+            }
+
+            string savedGames = GetKnownSavedGamesPath();
+            string docs = GetKnownDocumentsPath();
+            string localAppLow = GetKnownLocalAppDataLowPath();
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            string publicDir = GetKnownPublicPath();
             string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-            if (!string.IsNullOrEmpty(localAppData) && fullPath.StartsWith(localAppData + "Low", StringComparison.OrdinalIgnoreCase))
-                return "%LOCALAPPDATA%Low" + fullPath.Substring(localAppData.Length + 3);
+            var pairs = new List<Tuple<string, string>>();
+            if (!string.IsNullOrEmpty(savedGames)) pairs.Add(new Tuple<string, string>(savedGames.TrimEnd('\\'), "%SAVEDGAMES%"));
+            if (!string.IsNullOrEmpty(docs)) pairs.Add(new Tuple<string, string>(docs.TrimEnd('\\'), "%DOCUMENTS%"));
+            if (!string.IsNullOrEmpty(localAppLow)) pairs.Add(new Tuple<string, string>(localAppLow.TrimEnd('\\'), "%LOCALAPPDATALOW%"));
+            if (!string.IsNullOrEmpty(appData)) pairs.Add(new Tuple<string, string>(appData.TrimEnd('\\'), "%APPDATA%"));
+            if (!string.IsNullOrEmpty(localAppData)) pairs.Add(new Tuple<string, string>(localAppData.TrimEnd('\\'), "%LOCALAPPDATA%"));
+            if (!string.IsNullOrEmpty(programData)) pairs.Add(new Tuple<string, string>(programData.TrimEnd('\\'), "%PROGRAMDATA%"));
+            if (!string.IsNullOrEmpty(publicDir)) pairs.Add(new Tuple<string, string>(publicDir.TrimEnd('\\'), "%PUBLIC%"));
+            if (!string.IsNullOrEmpty(userProfile)) pairs.Add(new Tuple<string, string>(userProfile.TrimEnd('\\'), "%USERPROFILE%"));
 
-            if (!string.IsNullOrEmpty(appData) && fullPath.StartsWith(appData, StringComparison.OrdinalIgnoreCase))
-                return "%APPDATA%" + fullPath.Substring(appData.Length);
-
-            if (!string.IsNullOrEmpty(localAppData) && fullPath.StartsWith(localAppData, StringComparison.OrdinalIgnoreCase))
-                return "%LOCALAPPDATA%" + fullPath.Substring(localAppData.Length);
-
-            if (!string.IsNullOrEmpty(programData) && fullPath.StartsWith(programData, StringComparison.OrdinalIgnoreCase))
-                return "%PROGRAMDATA%" + fullPath.Substring(programData.Length);
-
-            if (!string.IsNullOrEmpty(userProfile) && fullPath.StartsWith(userProfile, StringComparison.OrdinalIgnoreCase))
-                return "%USERPROFILE%" + fullPath.Substring(userProfile.Length);
+            foreach (var p in pairs.OrderByDescending(x => x.Item1.Length))
+            {
+                if (HasPathPrefix(norm, p.Item1))
+                    return p.Item2 + norm.Substring(p.Item1.Length);
+            }
 
             return fullPath;
         }
@@ -5230,8 +6519,12 @@ namespace ClearCoreApp
         private static string NormalizeComparablePath(string path)
         {
             if (string.IsNullOrEmpty(path)) return "";
-            try { return Environment.ExpandEnvironmentVariables(path).Replace('/', '\\').TrimEnd('\\'); }
-            catch { return path.Replace('/', '\\').TrimEnd('\\'); }
+            try { return ExpandPortablePath(path).Replace('/', '\\').TrimEnd('\\'); }
+            catch (Exception ex)
+            {
+                Log("Ошибка нормализации пути (" + path + "): " + ex.Message);
+                return path.Replace('/', '\\').TrimEnd('\\');
+            }
         }
 
         private static void AddUniquePath(List<string> paths, string candidate)
@@ -6373,7 +7666,7 @@ namespace ClearCoreApp
 
     public static class UpdateManager
     {
-        public const string CURRENT_VERSION = "1.0.7";
+        public const string CURRENT_VERSION = "1.0.8";
         public const string LATEST_RELEASE_API = "https://api.github.com/repos/CClearHub/ClearCore/releases/latest";
         public const string LATEST_RELEASE_WEB = "https://github.com/CClearHub/ClearCore/releases/latest";
 
@@ -6390,10 +7683,10 @@ namespace ClearCoreApp
 
             try
             {
-                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | (SecurityProtocolType)12288 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
                 ServicePointManager.Expect100Continue = false;
             }
-            catch { }
+            catch (Exception spEx) { BackupEngine.Log("Предупреждение TLS при проверке обновлений: " + spEx.Message); }
 
             string remoteTag = null;
             string downloadUrl = null;
@@ -6511,7 +7804,7 @@ namespace ClearCoreApp
 
             try
             {
-                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | (SecurityProtocolType)12288 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
                 ServicePointManager.Expect100Continue = false;
                 string currentExe = Process.GetCurrentProcess().MainModule.FileName;
                 string exeDir = Path.GetDirectoryName(currentExe) ?? "";

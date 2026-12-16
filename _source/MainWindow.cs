@@ -1,13 +1,20 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Forms;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shell;
 using System.Threading.Tasks;
@@ -94,6 +101,14 @@ namespace ClearCoreApp
         private DispatcherTimer _configSaveTimer;
         private DispatcherTimer _contrastThemeTimer;
         private DispatcherTimer _wallpaperUpdateTimer;
+        private DispatcherTimer _rcloneCheckTimer;
+        private int _rcloneCheckSeq = 0;
+        private bool _suppressFormatEvent = false;
+        private HwndSource _hwndSource;
+        private bool _shutdownHookAttached = false;
+        private int _shutdownBackupRunning = 0;
+        private DateTime _lastShutdownBackupUtc = DateTime.MinValue;
+        private bool _taskSyncInProgress = false;
 
         private void ScheduleConfigSave()
         {
@@ -204,6 +219,7 @@ namespace ClearCoreApp
         private CheckBox _chkOnlyConstructive;
         private CheckBox _chkLightModsMode;
         private CheckBox _chkAutoUpdates;
+        private Button _btnCheckUpdNow;
         private TextBox _storagePathBox;
 
         private TextBox _manifestUrlBox;
@@ -230,6 +246,7 @@ namespace ClearCoreApp
         private List<Tuple<CheckBox, string, string>> _locCheckBoxes = new List<Tuple<CheckBox, string, string>>();
         private List<Tuple<Button, string>> _locButtons = new List<Tuple<Button, string>>();
         private List<Tuple<Button, string, string>> _locInfoButtons = new List<Tuple<Button, string, string>>();
+        private List<Tuple<FrameworkElement, string>> _locToolTips = new List<Tuple<FrameworkElement, string>>();
 
         // Themed elements collections
         private Border _headerBorder;
@@ -241,6 +258,8 @@ namespace ClearCoreApp
         private List<CheckBox> _checkBoxes = new List<CheckBox>();
         private List<TextBox> _textBoxes = new List<TextBox>();
         private List<ComboBox> _comboBoxes = new List<ComboBox>();
+        private List<TextBox> _rootTextBoxes = new List<TextBox>();
+        private List<ComboBox> _rootComboBoxes = new List<ComboBox>();
         private Grid _mainGrid;
         private Border _modalOverlay;
         private Button _btnWinUpdate;
@@ -286,6 +305,8 @@ namespace ClearCoreApp
             Loaded += (s, e) =>
             {
                 UpdateBackupLayout(ActualWidth > 0 ? ActualWidth : Width);
+                SyncShutdownHook(_config.autoOnShutdown);
+                ReconcileAutoTasksOnStartup();
                 CheckUpdatesInBackground(0);
                 var updateTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(15) };
                 updateTimer.Tick += (ts, te) =>
@@ -294,6 +315,15 @@ namespace ClearCoreApp
                         CheckUpdatesInBackground(0);
                 };
                 updateTimer.Start();
+            };
+            SourceInitialized += (s, e) =>
+            {
+                if (_config != null)
+                    SyncShutdownHook(_config.autoOnShutdown);
+            };
+            Closed += (s, e) =>
+            {
+                SyncShutdownHook(false);
             };
             PreviewKeyDown += (s, e) =>
             {
@@ -314,27 +344,7 @@ namespace ClearCoreApp
             SyncAppearanceControls();
             UpdateWallpaperDisplay(true);
 
-            // Регистрация/обновление задач автозапуска и завершения Windows
-            ScheduleManager.UpdateTasks(_config);
             BackupEngine.SyncScannerConfig(_config);
-
-            // Обработка сигнала выключения/перезагрузки Windows при открытом приложении
-            try
-            {
-                Microsoft.Win32.SystemEvents.SessionEnding += (s, e) =>
-                {
-                    try
-                    {
-                        var cfgNow = BackupEngine.LoadConfig();
-                        if (cfgNow != null && cfgNow.autoOnShutdown)
-                        {
-                            BackupEngine.PerformBackup(cfgNow);
-                        }
-                    }
-                    catch { }
-                };
-            }
-            catch { }
 
             // Wire mouse events for interactive background constellation
             PreviewMouseMove += (s, e) =>
@@ -535,8 +545,20 @@ namespace ClearCoreApp
             _btnOpenStorage.Click += (s, e) =>
             {
                 string p = BackupEngine.GetStorageRoot(_config);
-                if (!Directory.Exists(p)) Directory.CreateDirectory(p);
-                OpenInExplorer(p);
+                try
+                {
+                    if (!Directory.Exists(p)) Directory.CreateDirectory(p);
+                    OpenInExplorer(p);
+                }
+                catch (Exception ex)
+                {
+                    BackupEngine.Log("Ошибка открытия папки бэкапов (" + p + "): " + ex.Message);
+                    ModernAlertDialog.ShowInfo(
+                        this,
+                        I18n.T("StorageNotWritableTitle"),
+                        I18n.T("StorageNotWritableMsg", p, ex.Message),
+                        _config);
+                }
             };
 
             _btnBackupNow = CreateFloatingCircleButton(
@@ -1000,6 +1022,7 @@ namespace ClearCoreApp
                 Dispatcher.Invoke(() =>
                 {
                     if (triggerBtn != null) triggerBtn.IsEnabled = true;
+                    if (!IsLoaded) return;
                     bool isEn = I18n.CurrentLanguage == "en";
                     string title = isEn ? "Software Update" : "Обновление программы";
                     if (res != null && res.UpdateAvailable)
@@ -1647,17 +1670,17 @@ namespace ClearCoreApp
 
             _chkShowDeselected = CreateCheckBox("ShowDeselected", _config.showDeselectedGames);
             _chkShowDeselected.Margin = new Thickness(0, 8, 0, 0);
-            _chkShowDeselected.Click += (s, e) => { _config.showDeselectedGames = _chkShowDeselected.IsChecked == true; BackupEngine.SaveConfig(_config); };
+            _chkShowDeselected.Click += (s, e) => { _config.showDeselectedGames = _chkShowDeselected.IsChecked == true; BackupEngine.SaveConfig(_config); RefreshCards(); };
             scanStack.Children.Add(_chkShowDeselected);
 
             _chkShowUnchanged = CreateCheckBox("ShowUnchanged", _config.showUnchangedGames);
             _chkShowUnchanged.Margin = new Thickness(0, 8, 0, 0);
-            _chkShowUnchanged.Click += (s, e) => { _config.showUnchangedGames = _chkShowUnchanged.IsChecked == true; BackupEngine.SaveConfig(_config); };
+            _chkShowUnchanged.Click += (s, e) => { _config.showUnchangedGames = _chkShowUnchanged.IsChecked == true; BackupEngine.SaveConfig(_config); RefreshCards(); };
             scanStack.Children.Add(_chkShowUnchanged);
 
             _chkShowUnscanned = CreateCheckBox("ShowUnscanned", _config.showUnscannedGames);
             _chkShowUnscanned.Margin = new Thickness(0, 8, 0, 0);
-            _chkShowUnscanned.Click += (s, e) => { _config.showUnscannedGames = _chkShowUnscanned.IsChecked == true; BackupEngine.SaveConfig(_config); };
+            _chkShowUnscanned.Click += (s, e) => { _config.showUnscannedGames = _chkShowUnscanned.IsChecked == true; BackupEngine.SaveConfig(_config); RefreshCards(); };
             scanStack.Children.Add(_chkShowUnscanned);
 
             var cloudLbl = CreateLabel("ExcludeCloudHeader");
@@ -1691,6 +1714,7 @@ namespace ClearCoreApp
             var fullStepperGroup = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 18, 4) };
             var lblFull = CreateLabel("RetentionFull");
             lblFull.ToolTip = I18n.T("RetentionFullDesc");
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(lblFull, "RetentionFullDesc"));
             fullStepperGroup.Children.Add(lblFull);
 
             var btnMinusFull = CreateStepperButton("-", () =>
@@ -1703,6 +1727,7 @@ namespace ClearCoreApp
                 }
             });
             btnMinusFull.ToolTip = I18n.T("RetentionFullDesc");
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(btnMinusFull, "RetentionFullDesc"));
             fullStepperGroup.Children.Add(btnMinusFull);
 
             _retentionFullText = new TextBlock
@@ -1714,6 +1739,7 @@ namespace ClearCoreApp
                 Margin = new Thickness(8, 0, 8, 0),
                 ToolTip = I18n.T("RetentionFullDesc")
             };
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(_retentionFullText, "RetentionFullDesc"));
             _retentionFullText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             fullStepperGroup.Children.Add(_retentionFullText);
 
@@ -1727,12 +1753,14 @@ namespace ClearCoreApp
                 }
             });
             btnPlusFull.ToolTip = I18n.T("RetentionFullDesc");
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(btnPlusFull, "RetentionFullDesc"));
             fullStepperGroup.Children.Add(btnPlusFull);
             retRow.Children.Add(fullStepperGroup);
 
             var diffStepperGroup = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
             var lblDiff = CreateLabel("RetentionDiff");
             lblDiff.ToolTip = I18n.T("RetentionDiffDesc");
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(lblDiff, "RetentionDiffDesc"));
             diffStepperGroup.Children.Add(lblDiff);
 
             var btnMinusDiff = CreateStepperButton("-", () =>
@@ -1745,6 +1773,7 @@ namespace ClearCoreApp
                 }
             });
             btnMinusDiff.ToolTip = I18n.T("RetentionDiffDesc");
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(btnMinusDiff, "RetentionDiffDesc"));
             diffStepperGroup.Children.Add(btnMinusDiff);
 
             _retentionDiffText = new TextBlock
@@ -1756,6 +1785,7 @@ namespace ClearCoreApp
                 Margin = new Thickness(8, 0, 8, 0),
                 ToolTip = I18n.T("RetentionDiffDesc")
             };
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(_retentionDiffText, "RetentionDiffDesc"));
             _retentionDiffText.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
             diffStepperGroup.Children.Add(_retentionDiffText);
 
@@ -1769,6 +1799,7 @@ namespace ClearCoreApp
                 }
             });
             btnPlusDiff.ToolTip = I18n.T("RetentionDiffDesc");
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(btnPlusDiff, "RetentionDiffDesc"));
             diffStepperGroup.Children.Add(btnPlusDiff);
             retRow.Children.Add(diffStepperGroup);
 
@@ -1778,16 +1809,19 @@ namespace ClearCoreApp
             var fmtRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
             var lblFmt = CreateLabel("FormatLabel");
             lblFmt.ToolTip = I18n.T("FormatDesc");
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(lblFmt, "FormatDesc"));
             fmtRow.Children.Add(lblFmt);
 
             _formatCombo = new ComboBox
             {
                 FontSize = 13,
+                MinWidth = 220,
                 Padding = new Thickness(8, 4, 8, 4),
                 Margin = new Thickness(10, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = I18n.T("FormatDesc")
             };
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(_formatCombo, "FormatDesc"));
             _formatCombo.SetResourceReference(ComboBox.BackgroundProperty, "ControlBgBrush");
             _formatCombo.SetResourceReference(ComboBox.ForegroundProperty, "TextBrush");
             _formatCombo.Items.Add(I18n.T("FormatSimple"));
@@ -1799,9 +1833,11 @@ namespace ClearCoreApp
 
             _formatCombo.SelectionChanged += (s, e) =>
             {
+                if (_suppressFormatEvent) return;
                 if (_formatCombo.SelectedIndex == 0) _config.backupFormat = "simple";
                 else if (_formatCombo.SelectedIndex == 1) _config.backupFormat = "zip";
                 else _config.backupFormat = "both";
+                _config.createZipArchive = (_config.backupFormat != "simple");
                 BackupEngine.SaveConfig(_config);
             };
             fmtRow.Children.Add(_formatCombo);
@@ -1811,12 +1847,12 @@ namespace ClearCoreApp
             // Checkboxes
             _chkStartup = CreateCheckBox("AutoStartup", _config.autoOnStartup);
             _chkStartup.Margin = new Thickness(0, 12, 0, 0);
-            _chkStartup.Click += (s, e) => { _config.autoOnStartup = _chkStartup.IsChecked == true; BackupEngine.SaveConfig(_config); ScheduleManager.UpdateTasks(_config); };
+            _chkStartup.Click += (s, e) => { HandleAutoTaskToggle(true, _chkStartup.IsChecked == true); };
             bkpStack.Children.Add(_chkStartup);
 
             _chkShutdown = CreateCheckBox("AutoShutdown", _config.autoOnShutdown);
             _chkShutdown.Margin = new Thickness(0, 8, 0, 0);
-            _chkShutdown.Click += (s, e) => { _config.autoOnShutdown = _chkShutdown.IsChecked == true; BackupEngine.SaveConfig(_config); ScheduleManager.UpdateTasks(_config); };
+            _chkShutdown.Click += (s, e) => { HandleAutoTaskToggle(false, _chkShutdown.IsChecked == true); };
             bkpStack.Children.Add(_chkShutdown);
 
             _chkOnlyConstructive = CreateCheckBox("OnlyConstructive", _config.onlyConstructive);
@@ -1836,12 +1872,13 @@ namespace ClearCoreApp
             _chkAutoUpdates.Click += (s, e) => { _config.autoCheckUpdates = _chkAutoUpdates.IsChecked == true; BackupEngine.SaveConfig(_config); };
             Grid.SetColumn(_chkAutoUpdates, 0);
             updRow.Children.Add(_chkAutoUpdates);
-            var btnCheckUpdNow = CreateStyledButton(I18n.T("BtnCheckUpdates"), Colors.Transparent, null, 12.5, false);
-            btnCheckUpdNow.Height = 30;
-            btnCheckUpdNow.Padding = new Thickness(12, 4, 12, 4);
-            btnCheckUpdNow.Click += (s, e) => CheckUpdatesManually(btnCheckUpdNow);
-            Grid.SetColumn(btnCheckUpdNow, 1);
-            updRow.Children.Add(btnCheckUpdNow);
+            _btnCheckUpdNow = CreateStyledButton(I18n.T("BtnCheckUpdates"), Colors.Transparent, null, 12.5, false);
+            _btnCheckUpdNow.Height = 30;
+            _btnCheckUpdNow.Padding = new Thickness(12, 4, 12, 4);
+            _btnCheckUpdNow.Click += (s, e) => CheckUpdatesManually(_btnCheckUpdNow);
+            Grid.SetColumn(_btnCheckUpdNow, 1);
+            updRow.Children.Add(_btnCheckUpdNow);
+            _locButtons.Add(new Tuple<Button, string>(_btnCheckUpdNow, "BtnCheckUpdates"));
             bkpStack.Children.Add(updRow);
 
             // Storage Path
@@ -1852,6 +1889,7 @@ namespace ClearCoreApp
 
             var lblP = CreateLabel("StoragePathLabel");
             lblP.ToolTip = I18n.T("StoragePathDesc");
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(lblP, "StoragePathDesc"));
             Grid.SetColumn(lblP, 0);
             pathRow.Children.Add(lblP);
 
@@ -1862,12 +1900,17 @@ namespace ClearCoreApp
                 Padding = new Thickness(10, 6, 10, 6),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(12, 0, 12, 0),
-                ToolTip = I18n.T("StoragePathDesc")
+                ToolTip = BackupEngine.GetStorageRoot(_config) + "\n\n" + I18n.T("StoragePathDesc")
             };
             _storagePathBox.SetResourceReference(TextBox.BackgroundProperty, "ControlBgBrush");
             _storagePathBox.SetResourceReference(TextBox.ForegroundProperty, "TextBrush");
             _storagePathBox.SetResourceReference(TextBox.BorderBrushProperty, "BorderBrush");
-            _storagePathBox.TextChanged += (s, e) => { _config.backupFolder = _storagePathBox.Text; BackupEngine.SaveConfig(_config); };
+            _storagePathBox.TextChanged += (s, e) =>
+            {
+                _config.backupFolder = _storagePathBox.Text;
+                _storagePathBox.ToolTip = BackupEngine.GetStorageRoot(_config) + "\n\n" + I18n.T("StoragePathDesc");
+                ScheduleConfigSave();
+            };
             Grid.SetColumn(_storagePathBox, 1);
             pathRow.Children.Add(_storagePathBox);
             _textBoxes.Add(_storagePathBox);
@@ -1877,9 +1920,20 @@ namespace ClearCoreApp
             {
                 using (var fbd = new FolderBrowserDialog())
                 {
-                    fbd.SelectedPath = _config.backupFolder;
+                    string curStorage = BackupEngine.GetStorageRoot(_config);
+                    if (Directory.Exists(curStorage)) fbd.SelectedPath = curStorage;
                     if (fbd.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                     {
+                        string writeErr;
+                        if (!BackupEngine.IsDirectoryWritable(fbd.SelectedPath, out writeErr))
+                        {
+                            ModernAlertDialog.ShowInfo(
+                                this,
+                                I18n.T("StorageNotWritableTitle"),
+                                I18n.T("StorageNotWritableMsg", fbd.SelectedPath, writeErr),
+                                _config);
+                            return;
+                        }
                         _storagePathBox.Text = fbd.SelectedPath;
                     }
                 }
@@ -1913,7 +1967,8 @@ namespace ClearCoreApp
                 FontSize = 13.5,
                 Padding = new Thickness(10, 6, 10, 6),
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 12, 0)
+                Margin = new Thickness(0, 0, 12, 0),
+                ToolTip = initialManUrl
             };
             _manifestUrlBox.SetResourceReference(TextBox.BackgroundProperty, "ControlBgBrush");
             _manifestUrlBox.SetResourceReference(TextBox.ForegroundProperty, "TextBrush");
@@ -1922,7 +1977,8 @@ namespace ClearCoreApp
             {
                 string txt = _manifestUrlBox.Text.Trim();
                 _config.manifestUrl = !string.IsNullOrEmpty(txt) ? txt : BackupEngine.DEFAULT_MANIFEST_URL;
-                BackupEngine.SaveConfig(_config);
+                _manifestUrlBox.ToolTip = _config.manifestUrl;
+                ScheduleConfigSave();
             };
             _manifestUrlBox.LostFocus += (s, e) =>
             {
@@ -1953,17 +2009,21 @@ namespace ClearCoreApp
                 _manifestUpdatedText.Text = I18n.T("ManifestUpdated") + " " + _config.manifestLastUpdated;
                 if (ok)
                 {
-                    MessageBox.Show(
-                        I18n.CurrentLanguage == "en" ? "Manifest updated successfully!\nThe 12,500+ game database is up to date." : "Манифест успешно обновлен!\nБаза данных 12 500+ игр актуальна.",
+                    ModernAlertDialog.ShowInfo(
+                        this,
                         I18n.CurrentLanguage == "en" ? "Manifest" : "Манифест",
-                        MessageBoxButton.OK, MessageBoxImage.Information);
+                        I18n.CurrentLanguage == "en" ? "Manifest updated successfully!\nThe 12,500+ game database is up to date." : "Манифест успешно обновлен!\nБаза данных 12 500+ игр актуальна.",
+                        _config);
                 }
                 else
                 {
-                    MessageBox.Show(
-                        I18n.CurrentLanguage == "en" ? "Failed to download game database.\nCheck your internet connection or manifest URL." : "Не удалось загрузить базу игр.\nПроверьте подключение к интернету или ссылку на манифест.",
+                    ModernAlertDialog.ShowInfo(
+                        this,
                         I18n.CurrentLanguage == "en" ? "Update Error" : "Ошибка обновления",
-                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                        (I18n.CurrentLanguage == "en"
+                            ? "Failed to update game database. Check your internet connection or manifest URL.\n\n"
+                            : "Не удалось обновить базу игр. Проверьте подключение к интернету или ссылку на манифест.\n\n") + I18n.T("ManifestInvalidMsg"),
+                        _config);
                 }
             };
             Grid.SetColumn(_btnUpdateManifest, 1);
@@ -2010,15 +2070,15 @@ namespace ClearCoreApp
             Grid.SetColumn(lblRcl, 0);
             rclRow.Children.Add(lblRcl);
 
-            string detectedRcl = BackupEngine.FindRclonePath(_config);
+            string initialRclText = _config.rclonePath ?? "";
             _rclonePathBox = new TextBox
             {
-                Text = !string.IsNullOrEmpty(_config.rclonePath) ? _config.rclonePath : (detectedRcl ?? ""),
+                Text = initialRclText,
                 FontSize = 13.5,
                 Padding = new Thickness(10, 6, 10, 6),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(12, 0, 10, 0),
-                ToolTip = I18n.T("RclonePathDesc")
+                ToolTip = (!string.IsNullOrEmpty(initialRclText) ? initialRclText + "\n\n" : "") + I18n.T("RclonePathDesc")
             };
             _rclonePathBox.SetResourceReference(TextBox.BackgroundProperty, "ControlBgBrush");
             _rclonePathBox.SetResourceReference(TextBox.ForegroundProperty, "TextBrush");
@@ -2026,9 +2086,19 @@ namespace ClearCoreApp
             _rclonePathBox.TextChanged += (s, e) =>
             {
                 _config.rclonePath = _rclonePathBox.Text.Trim();
-                BackupEngine.SaveConfig(_config);
-                BackupEngine.SyncScannerConfig(_config);
-                UpdateRcloneStatusUI();
+                _rclonePathBox.ToolTip = (!string.IsNullOrEmpty(_config.rclonePath) ? _config.rclonePath + "\n\n" : "") + I18n.T("RclonePathDesc");
+                ScheduleConfigSave();
+                if (_rcloneCheckTimer == null)
+                {
+                    _rcloneCheckTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+                    _rcloneCheckTimer.Tick += (ts, te) =>
+                    {
+                        _rcloneCheckTimer.Stop();
+                        UpdateRcloneStatusUI();
+                    };
+                }
+                _rcloneCheckTimer.Stop();
+                _rcloneCheckTimer.Start();
             };
             Grid.SetColumn(_rclonePathBox, 1);
             rclRow.Children.Add(_rclonePathBox);
@@ -2068,19 +2138,32 @@ namespace ClearCoreApp
                     _btnGetRclone.IsEnabled = false;
                     _btnGetRclone.Content = I18n.CurrentLanguage == "en" ? "⏳ Downloading..." : "⏳ Скачивание...";
                     bool ok = false;
-                    string destExe = Path.Combine(BackupEngine.AppDir, "rclone.exe");
+                    string appDirErr;
+                    string targetDir = BackupEngine.IsDirectoryWritable(BackupEngine.AppDir, out appDirErr)
+                        ? BackupEngine.AppDir
+                        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClearCore");
+                    if (!Directory.Exists(targetDir)) Directory.CreateDirectory(targetDir);
+                    string destExe = Path.Combine(targetDir, "rclone.exe");
+
                     await Task.Run(() =>
                     {
+                        string tempZip = Path.Combine(Path.GetTempPath(), "ClearCore_rclone_" + Guid.NewGuid().ToString("N") + ".zip");
                         try
                         {
                             System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072 | (System.Net.SecurityProtocolType)12288;
                             string zipUrl = "https://downloads.rclone.org/rclone-current-windows-amd64.zip";
-                            string tempZip = Path.Combine(BackupEngine.AppDir, "rclone_temp.zip");
-                            using (var wc = new System.Net.WebClient())
+                            var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(zipUrl);
+                            req.Method = "GET";
+                            req.UserAgent = "ClearCore/2.0";
+                            req.Timeout = 60000;
+                            req.ReadWriteTimeout = 60000;
+                            using (var resp = (System.Net.HttpWebResponse)req.GetResponse())
+                            using (var rs = resp.GetResponseStream())
+                            using (var fs = File.Create(tempZip))
                             {
-                                wc.Headers[System.Net.HttpRequestHeader.UserAgent] = "ClearCore/2.0";
-                                wc.DownloadFile(zipUrl, tempZip);
+                                rs.CopyTo(fs);
                             }
+
                             using (var archive = System.IO.Compression.ZipFile.OpenRead(tempZip))
                             {
                                 foreach (var entry in archive.Entries)
@@ -2097,11 +2180,15 @@ namespace ClearCoreApp
                                     }
                                 }
                             }
-                            try { File.Delete(tempZip); } catch { }
                         }
                         catch (Exception ex)
                         {
                             BackupEngine.Log("Ошибка автоскачивания Rclone: " + ex.Message);
+                        }
+                        finally
+                        {
+                            try { if (File.Exists(tempZip)) File.Delete(tempZip); }
+                            catch (Exception tex) { BackupEngine.Log("Не удалось удалить временный архив rclone: " + tex.Message); }
                         }
                     });
                     _btnGetRclone.IsEnabled = true;
@@ -2112,29 +2199,31 @@ namespace ClearCoreApp
                         BackupEngine.SaveConfig(_config);
                         _rclonePathBox.Text = destExe;
                         UpdateRcloneStatusUI();
-                        MessageBox.Show(
+                        ModernAlertDialog.ShowInfo(
+                            this,
+                            "Rclone",
                             I18n.CurrentLanguage == "en"
                                 ? "Rclone successfully downloaded and ready to use!"
                                 : "Rclone успешно скачан и готов к работе!",
-                            "Rclone",
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Information);
+                            _config);
                     }
                     else
                     {
-                        MessageBox.Show(
+                        ModernAlertDialog.ShowInfo(
+                            this,
+                            "Rclone",
                             I18n.CurrentLanguage == "en"
                                 ? "Failed to download Rclone automatically. Opening official website..."
                                 : "Не удалось скачать автоматически. Открываем официальный сайт...",
-                            "Rclone",
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Warning);
-                        Process.Start("https://rclone.org/downloads/");
+                            _config);
+                        try { Process.Start("https://rclone.org/downloads/"); }
+                        catch (Exception pex) { BackupEngine.Log("Не удалось открыть сайт rclone.org: " + pex.Message); }
                     }
                 }
                 else if (choice == MessageBoxResult.No)
                 {
-                    Process.Start("https://rclone.org/downloads/");
+                    try { Process.Start("https://rclone.org/downloads/"); }
+                    catch (Exception pex) { BackupEngine.Log("Не удалось открыть сайт rclone.org: " + pex.Message); }
                 }
             };
             Grid.SetColumn(_btnGetRclone, 3);
@@ -2158,25 +2247,26 @@ namespace ClearCoreApp
             _rcloneStatusBorder.Child = _rcloneStatusText;
             clStack.Children.Add(_rcloneStatusBorder);
 
-            // Row 3: Remote dropdown and Arguments
-            var rclSettingsGrid = new Grid { Margin = new Thickness(0, 4, 0, 4) };
-            rclSettingsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            rclSettingsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            rclSettingsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            rclSettingsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            // Row 3a: Remote dropdown (full width so labels/items never clip)
+            var rclRemoteGrid = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+            rclRemoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rclRemoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var lblRemote = CreateLabel("CloudRemoteLabel");
             lblRemote.ToolTip = I18n.T("CloudRemoteDesc");
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(lblRemote, "CloudRemoteDesc"));
             Grid.SetColumn(lblRemote, 0);
-            rclSettingsGrid.Children.Add(lblRemote);
+            rclRemoteGrid.Children.Add(lblRemote);
 
             _rcloneRemotesCombo = new ComboBox
             {
                 FontSize = 13.5,
-                Margin = new Thickness(10, 0, 20, 0),
+                MinWidth = 220,
+                Margin = new Thickness(10, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = I18n.T("CloudRemoteDesc")
             };
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(_rcloneRemotesCombo, "CloudRemoteDesc"));
             _rcloneRemotesCombo.SetResourceReference(ComboBox.BackgroundProperty, "ControlBgBrush");
             _rcloneRemotesCombo.SetResourceReference(ComboBox.ForegroundProperty, "TextBrush");
             _rcloneRemotesCombo.SelectionChanged += (s, e) =>
@@ -2184,31 +2274,39 @@ namespace ClearCoreApp
                 if (_rcloneRemotesCombo.SelectedItem != null)
                 {
                     string sel = _rcloneRemotesCombo.SelectedItem.ToString();
+                    _rcloneRemotesCombo.ToolTip = sel + "\n\n" + I18n.T("CloudRemoteDesc");
                     if (!sel.StartsWith("("))
                     {
                         _config.rcloneRemote = sel;
                         BackupEngine.SaveConfig(_config);
-                        BackupEngine.SyncScannerConfig(_config);
                     }
                 }
             };
             Grid.SetColumn(_rcloneRemotesCombo, 1);
-            rclSettingsGrid.Children.Add(_rcloneRemotesCombo);
+            rclRemoteGrid.Children.Add(_rcloneRemotesCombo);
             _comboBoxes.Add(_rcloneRemotesCombo);
+            clStack.Children.Add(rclRemoteGrid);
+
+            // Row 3b: Rclone Arguments
+            var rclArgsGrid = new Grid { Margin = new Thickness(0, 6, 0, 4) };
+            rclArgsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rclArgsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var lblArgs = CreateLabel("CloudArgsLabel");
             lblArgs.ToolTip = I18n.T("CloudArgsDesc");
-            Grid.SetColumn(lblArgs, 2);
-            rclSettingsGrid.Children.Add(lblArgs);
+            _locToolTips.Add(new Tuple<FrameworkElement, string>(lblArgs, "CloudArgsDesc"));
+            Grid.SetColumn(lblArgs, 0);
+            rclArgsGrid.Children.Add(lblArgs);
 
+            string initArgs = _config.rcloneArgs ?? "--fast-list --ignore-checksum";
             _rcloneArgsBox = new TextBox
             {
-                Text = _config.rcloneArgs ?? "--fast-list --ignore-checksum",
+                Text = initArgs,
                 FontSize = 13.5,
                 Padding = new Thickness(8, 5, 8, 5),
                 Margin = new Thickness(10, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = I18n.T("CloudArgsDesc")
+                ToolTip = initArgs + "\n\n" + I18n.T("CloudArgsDesc")
             };
             _rcloneArgsBox.SetResourceReference(TextBox.BackgroundProperty, "ControlBgBrush");
             _rcloneArgsBox.SetResourceReference(TextBox.ForegroundProperty, "TextBrush");
@@ -2216,14 +2314,14 @@ namespace ClearCoreApp
             _rcloneArgsBox.TextChanged += (s, e) =>
             {
                 _config.rcloneArgs = _rcloneArgsBox.Text.Trim();
-                BackupEngine.SaveConfig(_config);
-                BackupEngine.SyncScannerConfig(_config);
+                _rcloneArgsBox.ToolTip = _config.rcloneArgs + "\n\n" + I18n.T("CloudArgsDesc");
+                ScheduleConfigSave();
             };
-            Grid.SetColumn(_rcloneArgsBox, 3);
-            rclSettingsGrid.Children.Add(_rcloneArgsBox);
+            Grid.SetColumn(_rcloneArgsBox, 1);
+            rclArgsGrid.Children.Add(_rcloneArgsBox);
             _textBoxes.Add(_rcloneArgsBox);
 
-            clStack.Children.Add(rclSettingsGrid);
+            clStack.Children.Add(rclArgsGrid);
 
             // Row 4: Action buttons & Sync Checkbox
             var rclActionRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 12, 0, 0) };
@@ -2231,6 +2329,15 @@ namespace ClearCoreApp
             _btnSyncCloudNow.Margin = new Thickness(0, 0, 14, 4);
             _btnSyncCloudNow.Click += async (s, e) =>
             {
+                if (string.IsNullOrWhiteSpace(_config.rcloneRemote) || _config.rcloneRemote.Trim().StartsWith("("))
+                {
+                    ModernAlertDialog.ShowInfo(
+                        this,
+                        I18n.CurrentLanguage == "en" ? "Cloud" : "Облако",
+                        I18n.T("RcloneInvalidRemoteMsg"),
+                        _config);
+                    return;
+                }
                 _btnSyncCloudNow.IsEnabled = false;
                 _btnSyncCloudNow.Content = "⏳ " + (I18n.CurrentLanguage == "ru" ? "Синхронизация..." : "Syncing...");
                 bool ok = false;
@@ -2239,17 +2346,19 @@ namespace ClearCoreApp
                 _btnSyncCloudNow.Content = I18n.T("BtnSyncCloudNow");
                 if (ok)
                 {
-                    MessageBox.Show(
-                        I18n.CurrentLanguage == "en" ? "Cloud storage sync completed successfully!" : "Синхронизация с облачным хранилищем успешно завершена!",
+                    ModernAlertDialog.ShowInfo(
+                        this,
                         I18n.CurrentLanguage == "en" ? "Cloud" : "Облако",
-                        MessageBoxButton.OK, MessageBoxImage.Information);
+                        I18n.CurrentLanguage == "en" ? "Cloud storage sync completed successfully!" : "Синхронизация с облачным хранилищем успешно завершена!",
+                        _config);
                 }
                 else
                 {
-                    MessageBox.Show(
-                        I18n.CurrentLanguage == "en" ? "Cloud sync failed. Check rclone settings and backup.log." : "Ошибка синхронизации с облаком. Проверьте настройки rclone и файл backup.log.",
+                    ModernAlertDialog.ShowInfo(
+                        this,
                         I18n.CurrentLanguage == "en" ? "Cloud" : "Облако",
-                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                        I18n.CurrentLanguage == "en" ? "Cloud sync failed. Check rclone settings and backup.log." : "Ошибка синхронизации с облаком. Проверьте настройки rclone и файл backup.log.",
+                        _config);
                 }
             };
             rclActionRow.Children.Add(_btnSyncCloudNow);
@@ -2293,9 +2402,13 @@ namespace ClearCoreApp
                         if (!_config.roots.Any(r => r.path.Equals(p, StringComparison.OrdinalIgnoreCase)))
                         {
                             string store = "other";
-                            if (p.ToLower().Contains("steam")) store = "steam";
-                            else if (p.ToLower().Contains("windowsapps")) store = "microsoft";
-                            else if (p.ToLower().Contains("epic")) store = "epic";
+                            string pLower = p.ToLowerInvariant();
+                            if (pLower.Contains("steam")) store = "steam";
+                            else if (pLower.Contains("windowsapps") || pLower.Contains("xboxgames")) store = "microsoft";
+                            else if (pLower.Contains("epic")) store = "epic";
+                            else if (pLower.Contains("gog")) store = "gog";
+                            else if (pLower.Contains("origin") || pLower.Contains("ea desktop") || pLower.Contains("ea games")) store = "origin";
+                            else if (pLower.Contains("ubisoft") || pLower.Contains("uplay")) store = "uplay";
 
                             _config.roots.Add(new RootFolder { store = store, path = p });
                             BackupEngine.SaveConfig(_config);
@@ -2334,11 +2447,10 @@ namespace ClearCoreApp
                     fbd.Description = I18n.CurrentLanguage == "en" ? "Select folder to exclude from backup:" : "Выберите папку для исключения из резервной копии:";
                     if (fbd.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                     {
-                        if (!_config.exclusionPaths.Contains(fbd.SelectedPath))
+                        if (!_config.exclusionPaths.Any(x => string.Equals(x, fbd.SelectedPath, StringComparison.OrdinalIgnoreCase)))
                         {
                             _config.exclusionPaths.Add(fbd.SelectedPath);
                             BackupEngine.SaveConfig(_config);
-                            BackupEngine.SyncScannerConfig(_config);
                             RefreshExclusionsList();
                         }
                     }
@@ -2356,11 +2468,10 @@ namespace ClearCoreApp
                     ofd.Title = I18n.CurrentLanguage == "en" ? "Select file to exclude from backup:" : "Выберите файл для исключения из резервной копии:";
                     if (ofd.ShowDialog() == System.Windows.Forms.DialogResult.OK)
                     {
-                        if (!_config.exclusionPaths.Contains(ofd.FileName))
+                        if (!_config.exclusionPaths.Any(x => string.Equals(x, ofd.FileName, StringComparison.OrdinalIgnoreCase)))
                         {
                             _config.exclusionPaths.Add(ofd.FileName);
                             BackupEngine.SaveConfig(_config);
-                            BackupEngine.SyncScannerConfig(_config);
                             RefreshExclusionsList();
                         }
                     }
@@ -2378,11 +2489,11 @@ namespace ClearCoreApp
                     "", this, AppearanceHelper.ResolveIsLight(_config), _config);
                 if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.InputText))
                 {
-                    if (!_config.exclusionPaths.Contains(dlg.InputText))
+                    string trimmedEx = dlg.InputText.Trim();
+                    if (!_config.exclusionPaths.Any(x => string.Equals(x, trimmedEx, StringComparison.OrdinalIgnoreCase)))
                     {
-                        _config.exclusionPaths.Add(dlg.InputText);
+                        _config.exclusionPaths.Add(trimmedEx);
                         BackupEngine.SaveConfig(_config);
-                        BackupEngine.SyncScannerConfig(_config);
                         RefreshExclusionsList();
                     }
                 }
@@ -2411,11 +2522,10 @@ namespace ClearCoreApp
                 if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.InputText))
                 {
                     string norm = BackupEngine.NormalizeRegistryKey(dlg.InputText);
-                    if (!_config.exclusionRegistry.Contains(norm))
+                    if (!_config.exclusionRegistry.Any(x => string.Equals(x, norm, StringComparison.OrdinalIgnoreCase)))
                     {
                         _config.exclusionRegistry.Add(norm);
                         BackupEngine.SaveConfig(_config);
-                        BackupEngine.SyncScannerConfig(_config);
                         RefreshExclusionsList();
                     }
                 }
@@ -2451,10 +2561,15 @@ namespace ClearCoreApp
                 var dlg = new AddRedirectDialog(this, AppearanceHelper.ResolveIsLight(_config), _config);
                 if (dlg.ShowDialog() == true)
                 {
-                    _config.redirects.Add(new RedirectRule(dlg.SourcePath, dlg.TargetPath));
-                    BackupEngine.SaveConfig(_config);
-                    BackupEngine.SyncScannerConfig(_config);
-                    RefreshRedirectsList();
+                    bool dup = _config.redirects.Any(r =>
+                        string.Equals(r.source, dlg.SourcePath, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(r.target, dlg.TargetPath, StringComparison.OrdinalIgnoreCase));
+                    if (!dup)
+                    {
+                        _config.redirects.Add(new RedirectRule(dlg.SourcePath, dlg.TargetPath));
+                        BackupEngine.SaveConfig(_config);
+                        RefreshRedirectsList();
+                    }
                 }
             };
             redirStack.Children.Add(btnAddRedirect);
@@ -3933,6 +4048,10 @@ namespace ClearCoreApp
         private void RefreshRootsList()
         {
             if (_rootsStack == null) return;
+            foreach (var oldTb in _rootTextBoxes) _textBoxes.Remove(oldTb);
+            foreach (var oldCb in _rootComboBoxes) _comboBoxes.Remove(oldCb);
+            _rootTextBoxes.Clear();
+            _rootComboBoxes.Clear();
             _rootsStack.Children.Clear();
 
             var p = WindowHelper.BuildThemePalette(_config);
@@ -3941,8 +4060,11 @@ namespace ClearCoreApp
             {
                 var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(140) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(155) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                string expRoot = BackupEngine.ExpandPortablePath(root.path ?? "");
+                bool rootExists = !string.IsNullOrWhiteSpace(expRoot) && Directory.Exists(expRoot);
 
                 var txtPath = new TextBox
                 {
@@ -3953,17 +4075,22 @@ namespace ClearCoreApp
                     BorderBrush = p.BorderBrush,
                     Padding = new Thickness(8, 5, 8, 5),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(0, 0, 10, 0)
+                    Margin = new Thickness(0, 0, 10, 0),
+                    ToolTip = rootExists ? root.path : (root.path + "\n\n" + I18n.T("RootMissingTip"))
                 };
+                var capturedRootForTxt = root;
                 txtPath.TextChanged += (s, e) =>
                 {
-                    root.path = txtPath.Text;
-                    BackupEngine.SaveConfig(_config);
-                    BackupEngine.SyncScannerConfig(_config);
+                    capturedRootForTxt.path = txtPath.Text;
+                    string ex = BackupEngine.ExpandPortablePath(txtPath.Text ?? "");
+                    bool exOk = !string.IsNullOrWhiteSpace(ex) && Directory.Exists(ex);
+                    txtPath.ToolTip = exOk ? txtPath.Text : (txtPath.Text + "\n\n" + I18n.T("RootMissingTip"));
+                    ScheduleConfigSave();
                 };
                 Grid.SetColumn(txtPath, 0);
                 row.Children.Add(txtPath);
                 _textBoxes.Add(txtPath);
+                _rootTextBoxes.Add(txtPath);
 
                 var comboStore = new ComboBox
                 {
@@ -3977,35 +4104,42 @@ namespace ClearCoreApp
                 comboStore.Items.Add("Steam");
                 comboStore.Items.Add("Epic Games");
                 comboStore.Items.Add("GOG");
+                comboStore.Items.Add("EA / Origin");
+                comboStore.Items.Add("Ubisoft / Uplay");
                 comboStore.Items.Add(I18n.CurrentLanguage == "en" ? "Other" : "Другое");
 
-                string st = (root.store ?? "").ToLower();
+                string st = (root.store ?? "").ToLowerInvariant();
                 if (st == "microsoft") comboStore.SelectedIndex = 0;
                 else if (st == "steam") comboStore.SelectedIndex = 1;
                 else if (st == "epic") comboStore.SelectedIndex = 2;
                 else if (st == "gog") comboStore.SelectedIndex = 3;
-                else comboStore.SelectedIndex = 4;
+                else if (st == "origin") comboStore.SelectedIndex = 4;
+                else if (st == "uplay") comboStore.SelectedIndex = 5;
+                else comboStore.SelectedIndex = 6;
 
+                var capturedRootForCombo = root;
                 comboStore.SelectionChanged += (s, e) =>
                 {
-                    if (comboStore.SelectedIndex == 0) root.store = "microsoft";
-                    else if (comboStore.SelectedIndex == 1) root.store = "steam";
-                    else if (comboStore.SelectedIndex == 2) root.store = "epic";
-                    else if (comboStore.SelectedIndex == 3) root.store = "gog";
-                    else root.store = "other";
+                    if (comboStore.SelectedIndex == 0) capturedRootForCombo.store = "microsoft";
+                    else if (comboStore.SelectedIndex == 1) capturedRootForCombo.store = "steam";
+                    else if (comboStore.SelectedIndex == 2) capturedRootForCombo.store = "epic";
+                    else if (comboStore.SelectedIndex == 3) capturedRootForCombo.store = "gog";
+                    else if (comboStore.SelectedIndex == 4) capturedRootForCombo.store = "origin";
+                    else if (comboStore.SelectedIndex == 5) capturedRootForCombo.store = "uplay";
+                    else capturedRootForCombo.store = "other";
                     BackupEngine.SaveConfig(_config);
-                    BackupEngine.SyncScannerConfig(_config);
                 };
                 Grid.SetColumn(comboStore, 1);
                 row.Children.Add(comboStore);
                 _comboBoxes.Add(comboStore);
+                _rootComboBoxes.Add(comboStore);
 
                 var btnDelete = CreateNeutralSettingsDeleteButton(I18n.CurrentLanguage == "en" ? "Remove this path" : "Удалить этот путь");
+                var capturedRootForDel = root;
                 btnDelete.Click += (s, e) =>
                 {
-                    _config.roots.Remove(root);
+                    _config.roots.Remove(capturedRootForDel);
                     BackupEngine.SaveConfig(_config);
-                    BackupEngine.SyncScannerConfig(_config);
                     RefreshRootsList();
                 };
                 Grid.SetColumn(btnDelete, 2);
@@ -4018,57 +4152,88 @@ namespace ClearCoreApp
         private void UpdateRcloneStatusUI()
         {
             if (_rcloneStatusBorder == null || _rcloneStatusText == null) return;
-            var p = WindowHelper.BuildThemePalette(_config);
+            int seq = Interlocked.Increment(ref _rcloneCheckSeq);
+            var cfgSnapshot = _config;
 
-            string rclPath = BackupEngine.FindRclonePath(_config);
-            if (!string.IsNullOrEmpty(rclPath) && File.Exists(rclPath))
+            Task.Run(() =>
             {
-                string ver = BackupEngine.GetRcloneVersion(rclPath);
-                string verDisplay = !string.IsNullOrEmpty(ver) ? ver : (I18n.CurrentLanguage == "en" ? "available" : "доступен");
-                _rcloneStatusText.Text = string.Format(I18n.T("RcloneFound"), verDisplay);
-                _rcloneStatusText.Foreground = p.AccentLightBrush;
-                _rcloneStatusBorder.Background = p.AccentSoftBrush;
-                _rcloneStatusBorder.BorderBrush = p.AccentBorderBrush;
-                _rcloneStatusBorder.BorderThickness = new Thickness(1);
-
-                if (_btnSyncCloudNow != null) _btnSyncCloudNow.IsEnabled = true;
-
-                if (_rcloneRemotesCombo != null)
+                string rclPath = null;
+                string ver = null;
+                List<string> remotes = null;
+                try
                 {
-                    _rcloneRemotesCombo.Items.Clear();
-                    var remotes = BackupEngine.GetRcloneRemotes(rclPath);
-                    if (remotes.Count > 0)
+                    rclPath = BackupEngine.FindRclonePath(cfgSnapshot);
+                    if (!string.IsNullOrEmpty(rclPath) && File.Exists(rclPath))
                     {
-                        foreach (var rem in remotes) _rcloneRemotesCombo.Items.Add(rem);
-                        if (!string.IsNullOrEmpty(_config.rcloneRemote) && _rcloneRemotesCombo.Items.Contains(_config.rcloneRemote))
-                            _rcloneRemotesCombo.SelectedItem = _config.rcloneRemote;
+                        ver = BackupEngine.GetRcloneVersion(rclPath);
+                        remotes = BackupEngine.GetRcloneRemotes(rclPath);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    BackupEngine.Log("Ошибка проверки статуса Rclone: " + ex.Message);
+                }
+
+                try
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (seq != _rcloneCheckSeq || _rcloneStatusBorder == null || _rcloneStatusText == null) return;
+                        var p = WindowHelper.BuildThemePalette(_config);
+
+                        if (!string.IsNullOrEmpty(rclPath) && File.Exists(rclPath))
+                        {
+                            string verDisplay = !string.IsNullOrEmpty(ver) ? ver : (I18n.CurrentLanguage == "en" ? "available" : "доступен");
+                            _rcloneStatusText.Text = string.Format(I18n.T("RcloneFound"), verDisplay);
+                            _rcloneStatusText.Foreground = p.AccentLightBrush;
+                            _rcloneStatusBorder.Background = p.AccentSoftBrush;
+                            _rcloneStatusBorder.BorderBrush = p.AccentBorderBrush;
+                            _rcloneStatusBorder.BorderThickness = new Thickness(1);
+
+                            if (_btnSyncCloudNow != null) _btnSyncCloudNow.IsEnabled = true;
+
+                            if (_rcloneRemotesCombo != null)
+                            {
+                                _rcloneRemotesCombo.Items.Clear();
+                                if (remotes != null && remotes.Count > 0)
+                                {
+                                    foreach (var rem in remotes) _rcloneRemotesCombo.Items.Add(rem);
+                                    if (!string.IsNullOrEmpty(_config.rcloneRemote) && _rcloneRemotesCombo.Items.Contains(_config.rcloneRemote))
+                                        _rcloneRemotesCombo.SelectedItem = _config.rcloneRemote;
+                                    else
+                                        _rcloneRemotesCombo.SelectedIndex = 0;
+                                }
+                                else
+                                {
+                                    _rcloneRemotesCombo.Items.Add(I18n.CurrentLanguage == "en" ? "(no remotes configured)" : "(нет настроенных remotes)");
+                                    _rcloneRemotesCombo.SelectedIndex = 0;
+                                }
+                            }
+                        }
                         else
-                            _rcloneRemotesCombo.SelectedIndex = 0;
-                    }
-                    else
-                    {
-                        _rcloneRemotesCombo.Items.Add(I18n.CurrentLanguage == "en" ? "(no remotes configured)" : "(нет настроенных remotes)");
-                        _rcloneRemotesCombo.SelectedIndex = 0;
-                    }
-                }
-            }
-            else
-            {
-                _rcloneStatusText.Text = I18n.T("RcloneNotFound");
-                _rcloneStatusText.SetResourceReference(TextBlock.ForegroundProperty, "SubtleTextBrush");
-                _rcloneStatusBorder.CornerRadius = new CornerRadius(10);
-                _rcloneStatusBorder.SetResourceReference(Border.BackgroundProperty, "ControlBgBrush");
-                _rcloneStatusBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-                _rcloneStatusBorder.BorderThickness = new Thickness(1);
+                        {
+                            _rcloneStatusText.Text = I18n.T("RcloneNotFound");
+                            _rcloneStatusText.SetResourceReference(TextBlock.ForegroundProperty, "SubtleTextBrush");
+                            _rcloneStatusBorder.CornerRadius = new CornerRadius(10);
+                            _rcloneStatusBorder.SetResourceReference(Border.BackgroundProperty, "ControlBgBrush");
+                            _rcloneStatusBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+                            _rcloneStatusBorder.BorderThickness = new Thickness(1);
 
-                if (_btnSyncCloudNow != null) _btnSyncCloudNow.IsEnabled = false;
-                if (_rcloneRemotesCombo != null)
-                {
-                    _rcloneRemotesCombo.Items.Clear();
-                    _rcloneRemotesCombo.Items.Add(I18n.CurrentLanguage == "en" ? "(rclone unavailable)" : "(rclone недоступен)");
-                    _rcloneRemotesCombo.SelectedIndex = 0;
+                            if (_btnSyncCloudNow != null) _btnSyncCloudNow.IsEnabled = false;
+                            if (_rcloneRemotesCombo != null)
+                            {
+                                _rcloneRemotesCombo.Items.Clear();
+                                _rcloneRemotesCombo.Items.Add(I18n.CurrentLanguage == "en" ? "(rclone unavailable)" : "(rclone недоступен)");
+                                _rcloneRemotesCombo.SelectedIndex = 0;
+                            }
+                        }
+                    }));
                 }
-            }
+                catch (Exception ex)
+                {
+                    BackupEngine.Log("Ошибка обновления UI статуса Rclone: " + ex.Message);
+                }
+            });
         }
 
         private void RefreshExclusionsList()
@@ -4112,7 +4277,8 @@ namespace ClearCoreApp
                         Text = "📁  " + path,
                         FontSize = 13.5,
                         Foreground = p.TextBrush,
-                        TextTrimming = TextTrimming.CharacterEllipsis
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        ToolTip = path
                     };
                     pBorder.Child = pText;
                     Grid.SetColumn(pBorder, 0);
@@ -4167,7 +4333,8 @@ namespace ClearCoreApp
                         Text = "🔑  " + reg,
                         FontSize = 13.5,
                         Foreground = p.TextBrush,
-                        TextTrimming = TextTrimming.CharacterEllipsis
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        ToolTip = reg
                     };
                     rBorder.Child = rText;
                     Grid.SetColumn(rBorder, 0);
@@ -4230,7 +4397,8 @@ namespace ClearCoreApp
                     Text = I18n.T("RedirectSource") + " " + rule.source,
                     FontSize = 12.5,
                     Foreground = p.TextBrush,
-                    TextTrimming = TextTrimming.CharacterEllipsis
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    ToolTip = rule.source
                 };
                 Grid.SetColumn(srcBorder, 0);
                 row.Children.Add(srcBorder);
@@ -4261,7 +4429,8 @@ namespace ClearCoreApp
                     Text = I18n.T("RedirectTarget") + " " + rule.target,
                     FontSize = 12.5,
                     Foreground = p.TextBrush,
-                    TextTrimming = TextTrimming.CharacterEllipsis
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    ToolTip = rule.target
                 };
                 Grid.SetColumn(dstBorder, 2);
                 row.Children.Add(dstBorder);
@@ -4327,6 +4496,16 @@ namespace ClearCoreApp
             {
                 item.Item1.ToolTip = I18n.T(item.Item3);
             }
+            foreach (var tipPair in _locToolTips)
+            {
+                tipPair.Item1.ToolTip = I18n.T(tipPair.Item2);
+            }
+            if (_storagePathBox != null)
+                _storagePathBox.ToolTip = BackupEngine.GetStorageRoot(_config) + "\n\n" + I18n.T("StoragePathDesc");
+            if (_rclonePathBox != null)
+                _rclonePathBox.ToolTip = (!string.IsNullOrEmpty(_rclonePathBox.Text) ? _rclonePathBox.Text + "\n\n" : "") + I18n.T("RclonePathDesc");
+            if (_rcloneArgsBox != null)
+                _rcloneArgsBox.ToolTip = (!string.IsNullOrEmpty(_rcloneArgsBox.Text) ? _rcloneArgsBox.Text + "\n\n" : "") + I18n.T("CloudArgsDesc");
 
             _btnFilterAll.Content = I18n.T("FilterAll");
             _btnFilterGames.Content = I18n.T("FilterGames");
@@ -4344,9 +4523,16 @@ namespace ClearCoreApp
                     ? string.Format("Update available: ClearCore v{0} — click to download & install", _pendingUpdate.LatestVersion)
                     : string.Format("Доступно обновление ClearCore v{0} — нажмите, чтобы скачать и установить", _pendingUpdate.LatestVersion);
 
-            _formatCombo.Items[0] = I18n.T("FormatSimple");
-            _formatCombo.Items[1] = I18n.T("FormatZip");
-            _formatCombo.Items[2] = I18n.T("FormatBoth");
+            if (_formatCombo != null && _formatCombo.Items.Count == 3)
+            {
+                int fmtIdx = _formatCombo.SelectedIndex;
+                _suppressFormatEvent = true;
+                _formatCombo.Items[0] = I18n.T("FormatSimple");
+                _formatCombo.Items[1] = I18n.T("FormatZip");
+                _formatCombo.Items[2] = I18n.T("FormatBoth");
+                _formatCombo.SelectedIndex = fmtIdx;
+                _suppressFormatEvent = false;
+            }
 
             if (_settingsRightTitle != null)
                 _settingsRightTitle.Text = I18n.T(_activeSettingsSection == "APPEARANCE" ? "SettingsTabAppearance" : "SettingsTabGeneral");
@@ -4410,6 +4596,7 @@ namespace ClearCoreApp
             RefreshExclusionsList();
             RefreshRedirectsList();
             RefreshCards();
+            UpdateRcloneStatusUI();
         }
 
         private static Grid BuildAppLogoVisual(bool isLight)
@@ -5053,16 +5240,42 @@ namespace ClearCoreApp
         {
             _cardsPanel.Children.Clear();
 
-            var filtered = _config.items
+            var categoryItems = _config.items
                 .Where(x => _currentFilter == "ALL" || x.type == _currentFilter)
+                .ToList();
+
+            var filtered = categoryItems
+                .Where(x =>
+                {
+                    if (!_config.showDeselectedGames && !x.enabled)
+                        return false;
+
+                    DateTime lastDt;
+                    bool hasBackupTime = DateTime.TryParseExact(
+                        x.lastBackup ?? "",
+                        "yyyy-MM-dd HH:mm:ss",
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.AssumeLocal,
+                        out lastDt);
+
+                    if (!_config.showUnscannedGames && !hasBackupTime)
+                        return false;
+
+                    if (!_config.showUnchangedGames && hasBackupTime && !BackupEngine.HasItemChangedSince(x, _config, lastDt))
+                        return false;
+
+                    return true;
+                })
                 .OrderBy(x => x.name ?? string.Empty, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(x => x.type ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
+            int hiddenCount = categoryItems.Count - filtered.Count;
             var p = WindowHelper.BuildThemePalette(_config);
 
             if (filtered.Count == 0)
             {
+                bool hiddenByFilter = categoryItems.Count > 0;
                 var emptyBorder = new Border
                 {
                     Background = p.SurfaceBgBrush,
@@ -5076,7 +5289,7 @@ namespace ClearCoreApp
                 var emptyStack = new StackPanel { Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Center };
                 emptyStack.Children.Add(new TextBlock
                 {
-                    Text = I18n.T("EmptyTitle"),
+                    Text = hiddenByFilter ? I18n.T("FilteredEmptyTitle") : I18n.T("EmptyTitle"),
                     FontSize = 20,
                     FontWeight = FontWeights.Bold,
                     Foreground = p.TextBrush,
@@ -5084,7 +5297,7 @@ namespace ClearCoreApp
                 });
                 emptyStack.Children.Add(new TextBlock
                 {
-                    Text = I18n.T("EmptySubtitle"),
+                    Text = hiddenByFilter ? I18n.T("FilteredEmptySubtitle") : I18n.T("EmptySubtitle"),
                     FontSize = 15.5,
                     LineHeight = 23,
                     TextWrapping = TextWrapping.Wrap,
@@ -5134,7 +5347,8 @@ namespace ClearCoreApp
             }
 
             int enabledCount = _config.items.Count(x => x.enabled);
-            _itemsCountText.Text = I18n.T("TotalItemsLabel", _config.items.Count, enabledCount);
+            _itemsCountText.Text = I18n.T("TotalItemsLabel", _config.items.Count, enabledCount) +
+                (hiddenCount > 0 ? I18n.T("ItemsHiddenSuffix", hiddenCount) : "");
         }
 
         private Border CreateItemCard(BackupItem item)
@@ -5532,6 +5746,18 @@ namespace ClearCoreApp
 
         private void RunBackupAsync()
         {
+            string storageRoot = BackupEngine.GetStorageRoot(_config);
+            string writeErr;
+            if (!BackupEngine.IsDirectoryWritable(storageRoot, out writeErr))
+            {
+                ModernAlertDialog.ShowInfo(
+                    this,
+                    I18n.T("StorageNotWritableTitle"),
+                    I18n.T("StorageNotWritableMsg", storageRoot, writeErr),
+                    _config);
+                return;
+            }
+
             var enabledItems = _config != null && _config.items != null ? _config.items.Where(x => x.enabled) : null;
             if (!ConfirmAdminElevationIfNeeded(enabledItems, false)) return;
 
@@ -5574,6 +5800,426 @@ namespace ClearCoreApp
             };
 
             worker.BeginInvoke(null, null);
+        }
+
+        private void SyncShutdownHook(bool enabled)
+        {
+            if (enabled)
+            {
+                ShutdownBlocker.EnsureEarlyShutdownOrder();
+
+                if (!_shutdownHookAttached)
+                {
+                    try
+                    {
+                        Microsoft.Win32.SystemEvents.SessionEnding += OnSystemSessionEnding;
+                        _shutdownHookAttached = true;
+                        BackupEngine.Log("Подписка на завершение сеанса Windows (SystemEvents.SessionEnding) активирована.");
+                    }
+                    catch (Exception ex)
+                    {
+                        BackupEngine.Log("Ошибка подписки на SystemEvents.SessionEnding: " + ex.Message);
+                    }
+                }
+
+                if (_hwndSource == null)
+                {
+                    try
+                    {
+                        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                        if (hwnd != IntPtr.Zero)
+                        {
+                            _hwndSource = HwndSource.FromHwnd(hwnd);
+                            if (_hwndSource != null)
+                            {
+                                _hwndSource.AddHook(WndProcShutdownHook);
+                                BackupEngine.Log("Хук WM_QUERYENDSESSION/WM_ENDSESSION подключён к главному окну.");
+                            }
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        BackupEngine.Log("Ошибка подключения хука WM_QUERYENDSESSION: " + ex.Message);
+                    }
+                }
+            }
+            else
+            {
+                if (_shutdownHookAttached)
+                {
+                    try
+                    {
+                        Microsoft.Win32.SystemEvents.SessionEnding -= OnSystemSessionEnding;
+                        _shutdownHookAttached = false;
+                        BackupEngine.Log("Подписка на завершение сеанса Windows (SystemEvents.SessionEnding) отключена.");
+                    }
+                    catch (Exception ex)
+                    {
+                        BackupEngine.Log("Ошибка отписки от SystemEvents.SessionEnding: " + ex.Message);
+                    }
+                }
+
+                if (_hwndSource != null)
+                {
+                    try
+                    {
+                        _hwndSource.RemoveHook(WndProcShutdownHook);
+                        _hwndSource = null;
+                        BackupEngine.Log("Хук WM_QUERYENDSESSION/WM_ENDSESSION отключён.");
+                    }
+                    catch (Exception ex)
+                    {
+                        BackupEngine.Log("Ошибка отключения хука WM_QUERYENDSESSION: " + ex.Message);
+                    }
+                }
+            }
+        }
+
+        private IntPtr WndProcShutdownHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WM_QUERYENDSESSION = 0x0011;
+            const int WM_ENDSESSION = 0x0016;
+
+            if (msg == WM_QUERYENDSESSION)
+            {
+                RunShutdownBackupOnce(hwnd, "WM_QUERYENDSESSION");
+                handled = true;
+                return new IntPtr(1);
+            }
+            if (msg == WM_ENDSESSION && wParam != IntPtr.Zero)
+            {
+                RunShutdownBackupOnce(hwnd, "WM_ENDSESSION");
+            }
+            return IntPtr.Zero;
+        }
+
+        private void OnSystemSessionEnding(object sender, Microsoft.Win32.SessionEndingEventArgs e)
+        {
+            IntPtr hwnd = IntPtr.Zero;
+            try
+            {
+                if (Dispatcher.CheckAccess())
+                {
+                    hwnd = new WindowInteropHelper(this).Handle;
+                }
+                else
+                {
+                    hwnd = (IntPtr)Dispatcher.Invoke(new Func<IntPtr>(() => new WindowInteropHelper(this).Handle));
+                }
+            }
+            catch (Exception ex)
+            {
+                BackupEngine.Log("Не удалось получить HWND окна в SessionEnding: " + ex.Message);
+            }
+
+            RunShutdownBackupOnce(hwnd, "SystemEvents.SessionEnding (" + (e != null ? e.Reason.ToString() : "Unknown") + ")");
+        }
+
+        private void RunShutdownBackupOnce(IntPtr hwnd, string source)
+        {
+            try
+            {
+                var cfgNow = BackupEngine.LoadConfig();
+                if (cfgNow == null || !cfgNow.autoOnShutdown)
+                {
+                    BackupEngine.Log(string.Format("Автобэкап при выключении отменён ({0}): опция autoOnShutdown=false в config.json.", source));
+                    return;
+                }
+
+                if ((DateTime.UtcNow - _lastShutdownBackupUtc).TotalSeconds < 60)
+                {
+                    BackupEngine.Log(string.Format("Повторный сигнал выключения пропущен ({0}): бэкап уже выполнялся недавно.", source));
+                    return;
+                }
+
+                if (Interlocked.CompareExchange(ref _shutdownBackupRunning, 1, 0) != 0)
+                {
+                    BackupEngine.Log(string.Format("Повторный сигнал выключения пропущен ({0}): бэкап уже выполняется.", source));
+                    return;
+                }
+
+                try
+                {
+                    _lastShutdownBackupUtc = DateTime.UtcNow;
+                    BackupEngine.Log(string.Format("Запуск автобэкапа перед выключением ПК ({0})...", source));
+                    using (new ShutdownBlocker(hwnd, I18n.T("ShutdownBlockReason")))
+                    {
+                        BackupEngine.SyncScannerConfig(cfgNow);
+                        BackupEngine.PerformBackup(cfgNow);
+                    }
+                    BackupEngine.Log(string.Format("Автобэкап перед выключением ПК завершён ({0}).", source));
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _shutdownBackupRunning, 0);
+                }
+            }
+            catch (Exception ex)
+            {
+                BackupEngine.Log(string.Format("Ошибка автобэкапа перед выключением ПК ({0}): {1}", source, ex));
+            }
+        }
+
+        private void ReconcileAutoTasksOnStartup()
+        {
+            if (_taskSyncInProgress || _config == null) return;
+            _taskSyncInProgress = true;
+            SetAutoTaskCheckboxesEnabled(false);
+
+            var cfgSnapshot = CloneTaskSyncConfig(_config);
+            Task.Run(() =>
+            {
+                ScheduleManager.TaskSyncResult res = null;
+                try
+                {
+                    res = ScheduleManager.UpdateTasks(cfgSnapshot);
+                }
+                catch (Exception ex)
+                {
+                    BackupEngine.Log("Ошибка проверки задач при старте: " + ex.Message);
+                    res = new ScheduleManager.TaskSyncResult();
+                    res.Success = false;
+                    res.Errors.Add(ex.Message);
+                    var st = ScheduleManager.InspectSystemState();
+                    res.EffectiveStartupEnabled = st.HasAnyStartupTrigger;
+                    res.EffectiveShutdownEnabled = st.HasAnyShutdownTrigger;
+                }
+
+                try
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        HandleStartupReconcileResult(cfgSnapshot, res);
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    BackupEngine.Log("Ошибка передачи результата проверки задач в UI: " + ex.Message);
+                    _taskSyncInProgress = false;
+                }
+            });
+        }
+
+        private void HandleStartupReconcileResult(AppConfig cfgSnapshot, ScheduleManager.TaskSyncResult res)
+        {
+            if (!res.Success && res.AccessDenied && IsLoaded && IsVisible)
+            {
+                bool confirm = ModernAlertDialog.ShowConfirm(
+                    this,
+                    I18n.T("TaskAdminRequiredTitle"),
+                    I18n.T("TaskAdminRequiredPrompt"),
+                    _config);
+
+                if (confirm)
+                {
+                    Task.Run(() =>
+                    {
+                        ScheduleManager.TaskSyncResult elevRes = ScheduleManager.UpdateTasksElevated(cfgSnapshot);
+                        try
+                        {
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                FinalizeStartupReconcile(elevRes);
+                            }));
+                        }
+                        catch (Exception ex)
+                        {
+                            BackupEngine.Log("Ошибка передачи результата elevated-синхронизации в UI: " + ex.Message);
+                            _taskSyncInProgress = false;
+                        }
+                    });
+                    return;
+                }
+            }
+
+            FinalizeStartupReconcile(res);
+        }
+
+        private void FinalizeStartupReconcile(ScheduleManager.TaskSyncResult res)
+        {
+            try
+            {
+                if (_config == null || res == null) return;
+
+                bool changed = (_config.autoOnStartup != res.EffectiveStartupEnabled) ||
+                               (_config.autoOnShutdown != res.EffectiveShutdownEnabled);
+
+                _config.autoOnStartup = res.EffectiveStartupEnabled;
+                _config.autoOnShutdown = res.EffectiveShutdownEnabled;
+
+                if (_chkStartup != null) _chkStartup.IsChecked = _config.autoOnStartup;
+                if (_chkShutdown != null) _chkShutdown.IsChecked = _config.autoOnShutdown;
+                SyncShutdownHook(_config.autoOnShutdown);
+
+                if (changed)
+                {
+                    BackupEngine.SaveConfig(_config);
+                    BackupEngine.Log(string.Format(
+                        "Синхронизация состояния задач с ОС при старте: autoOnStartup={0}, autoOnShutdown={1}.",
+                        _config.autoOnStartup, _config.autoOnShutdown));
+                }
+
+                if (!res.Success && IsLoaded && IsVisible)
+                {
+                    string details = res.Errors.Count > 0 ? string.Join("\n", res.Errors) : "Unknown Task Scheduler error";
+                    ModernAlertDialog.ShowInfo(
+                        this,
+                        I18n.T("TaskErrorTitle"),
+                        I18n.T("TaskDesyncFailedMsg", details),
+                        _config);
+                }
+            }
+            catch (Exception ex)
+            {
+                BackupEngine.Log("Ошибка завершения синхронизации задач при старте: " + ex.Message);
+            }
+            finally
+            {
+                _taskSyncInProgress = false;
+                SetAutoTaskCheckboxesEnabled(true);
+            }
+        }
+
+        private void HandleAutoTaskToggle(bool isStartup, bool desiredState)
+        {
+            if (_config == null) return;
+            if (_taskSyncInProgress)
+            {
+                if (_chkStartup != null) _chkStartup.IsChecked = _config.autoOnStartup;
+                if (_chkShutdown != null) _chkShutdown.IsChecked = _config.autoOnShutdown;
+                return;
+            }
+
+            _taskSyncInProgress = true;
+            SetAutoTaskCheckboxesEnabled(false);
+
+            var candidate = CloneTaskSyncConfig(_config);
+            if (isStartup) candidate.autoOnStartup = desiredState;
+            else candidate.autoOnShutdown = desiredState;
+
+            Task.Run(() =>
+            {
+                ScheduleManager.TaskSyncResult res = null;
+                try
+                {
+                    res = ScheduleManager.UpdateTasks(candidate);
+                }
+                catch (Exception ex)
+                {
+                    BackupEngine.Log("Ошибка изменения задачи автобэкапа: " + ex.Message);
+                    res = new ScheduleManager.TaskSyncResult();
+                    res.Success = false;
+                    res.Errors.Add(ex.Message);
+                    var st = ScheduleManager.InspectSystemState();
+                    res.EffectiveStartupEnabled = st.HasAnyStartupTrigger;
+                    res.EffectiveShutdownEnabled = st.HasAnyShutdownTrigger;
+                }
+
+                try
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        HandleToggleSyncResult(candidate, isStartup, desiredState, res);
+                    }));
+                }
+                catch (Exception ex)
+                {
+                    BackupEngine.Log("Ошибка возврата результата переключения автобэкапа в UI: " + ex.Message);
+                    _taskSyncInProgress = false;
+                }
+            });
+        }
+
+        private void HandleToggleSyncResult(AppConfig candidate, bool isStartup, bool desiredState, ScheduleManager.TaskSyncResult res)
+        {
+            if (!res.Success && res.AccessDenied && IsLoaded && IsVisible)
+            {
+                bool confirm = ModernAlertDialog.ShowConfirm(
+                    this,
+                    I18n.T("TaskAdminRequiredTitle"),
+                    I18n.T("TaskAdminRequiredPrompt"),
+                    _config);
+
+                if (confirm)
+                {
+                    Task.Run(() =>
+                    {
+                        ScheduleManager.TaskSyncResult elevRes = ScheduleManager.UpdateTasksElevated(candidate);
+                        try
+                        {
+                            Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                FinalizeToggleSyncResult(isStartup, desiredState, elevRes);
+                            }));
+                        }
+                        catch (Exception ex)
+                        {
+                            BackupEngine.Log("Ошибка возврата elevated-результата переключения автобэкапа в UI: " + ex.Message);
+                            _taskSyncInProgress = false;
+                        }
+                    });
+                    return;
+                }
+            }
+
+            FinalizeToggleSyncResult(isStartup, desiredState, res);
+        }
+
+        private void FinalizeToggleSyncResult(bool isStartup, bool desiredState, ScheduleManager.TaskSyncResult res)
+        {
+            try
+            {
+                if (_config == null || res == null) return;
+
+                _config.autoOnStartup = res.EffectiveStartupEnabled;
+                _config.autoOnShutdown = res.EffectiveShutdownEnabled;
+
+                if (_chkStartup != null) _chkStartup.IsChecked = _config.autoOnStartup;
+                if (_chkShutdown != null) _chkShutdown.IsChecked = _config.autoOnShutdown;
+                SyncShutdownHook(_config.autoOnShutdown);
+                BackupEngine.SaveConfig(_config);
+
+                bool actualTarget = isStartup ? _config.autoOnStartup : _config.autoOnShutdown;
+                if (actualTarget != desiredState || !res.Success)
+                {
+                    string details = res.Errors.Count > 0 ? string.Join("\n", res.Errors) : "Task Scheduler synchronization mismatch.";
+                    if (IsLoaded && IsVisible)
+                    {
+                        ModernAlertDialog.ShowInfo(
+                            this,
+                            I18n.T("TaskErrorTitle"),
+                            I18n.T("TaskSyncFailedMsg", details),
+                            _config);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                BackupEngine.Log("Ошибка применения результата переключения автобэкапа: " + ex.Message);
+            }
+            finally
+            {
+                _taskSyncInProgress = false;
+                SetAutoTaskCheckboxesEnabled(true);
+            }
+        }
+
+        private void SetAutoTaskCheckboxesEnabled(bool enabled)
+        {
+            if (_chkStartup != null) _chkStartup.IsEnabled = enabled;
+            if (_chkShutdown != null) _chkShutdown.IsEnabled = enabled;
+        }
+
+        private static AppConfig CloneTaskSyncConfig(AppConfig src)
+        {
+            var copy = new AppConfig();
+            if (src != null)
+            {
+                copy.autoOnStartup = src.autoOnStartup;
+                copy.autoOnShutdown = src.autoOnShutdown;
+                copy.language = src.language;
+            }
+            return copy;
         }
 
         private void OpenRestoreDialog()
@@ -6121,12 +6767,12 @@ namespace ClearCoreApp
             rBorder.AppendChild(rCp);
             rTpl.VisualTree = rBorder;
             btnRestore.Template = rTpl;
-            btnRestore.Click += (s, e) =>
+            btnRestore.Click += async (s, e) =>
             {
                 var selectedIds = _itemCheckboxes.Where(x => x.IsChecked == true).Select(x => x.Tag as string).ToList();
                 if (selectedIds.Count == 0)
                 {
-                    MessageBox.Show(I18n.CurrentLanguage == "en" ? "Select at least one item!" : "Выберите хотя бы один элемент!", I18n.CurrentLanguage == "en" ? "Notice" : "Внимание", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    ModernAlertDialog.ShowInfo(this, I18n.CurrentLanguage == "en" ? "Notice" : "Внимание", I18n.CurrentLanguage == "en" ? "Select at least one item!" : "Выберите хотя бы один элемент!", _config);
                     return;
                 }
 
@@ -6157,7 +6803,7 @@ namespace ClearCoreApp
                             Process.Start(psi);
                             System.Windows.Application.Current.Shutdown();
                         }
-                        catch { }
+                        catch (Exception ex) { BackupEngine.Log("Ошибка перезапуска от имени администратора: " + ex.Message); }
                         return;
                     }
                 }
@@ -6165,8 +6811,14 @@ namespace ClearCoreApp
                 btnRestore.IsEnabled = false;
                 btnRestore.Content = I18n.CurrentLanguage == "en" ? "Restoring..." : "Восстановление...";
 
-                BackupEngine.PerformRestore(_config, selectedIds);
-                MessageBox.Show(I18n.CurrentLanguage == "en" ? "Restore completed successfully!" : "Восстановление успешно завершено!", I18n.CurrentLanguage == "en" ? "Success" : "Успех", MessageBoxButton.OK, MessageBoxImage.Information);
+                await Task.Run(() => BackupEngine.PerformRestore(_config, selectedIds));
+
+                if (!IsLoaded) return;
+                ModernAlertDialog.ShowInfo(
+                    this,
+                    I18n.CurrentLanguage == "en" ? "Success" : "Успех",
+                    I18n.CurrentLanguage == "en" ? "Restore completed successfully!" : "Восстановление успешно завершено!",
+                    _config);
                 Close();
             };
             bottomBar.Children.Add(btnRestore);
@@ -6461,6 +7113,15 @@ namespace ClearCoreApp
                         MessageBoxImage.Warning);
                     return;
                 }
+                if (src.TrimEnd('\\', '/').Equals(dst.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+                {
+                    MessageBox.Show(
+                        I18n.CurrentLanguage == "en" ? "Source and target paths cannot be identical." : "Исходный и целевой пути не могут совпадать.",
+                        I18n.CurrentLanguage == "en" ? "Error" : "Ошибка",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning);
+                    return;
+                }
                 SourcePath = src;
                 TargetPath = dst;
                 DialogResult = true;
@@ -6490,11 +7151,205 @@ namespace ClearCoreApp
     }
 
     // ==========================================
+    // SHUTDOWN BLOCKER (WIN32)
+    // ==========================================
+    public sealed class ShutdownBlocker : IDisposable
+    {
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool ShutdownBlockReasonCreate(IntPtr hWnd, string pwszReason);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool ShutdownBlockReasonDestroy(IntPtr hWnd);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetProcessShutdownParameters(uint dwLevel, uint dwFlags);
+
+        private sealed class GuardNativeWindow : NativeWindow
+        {
+            public GuardNativeWindow()
+            {
+                var cp = new CreateParams();
+                cp.Caption = "ClearCore Shutdown Guard";
+                cp.X = -32000;
+                cp.Y = -32000;
+                cp.Width = 0;
+                cp.Height = 0;
+                cp.Style = 0; // Top-level overlapped window (NOT HWND_MESSAGE)
+                cp.ExStyle = 0x00000080; // WS_EX_TOOLWINDOW
+                CreateHandle(cp);
+            }
+        }
+
+        private IntPtr _hwnd;
+        private GuardNativeWindow _ownedWindow;
+        private bool _reasonCreated;
+        private bool _disposed;
+
+        public static void EnsureEarlyShutdownOrder()
+        {
+            try
+            {
+                if (!SetProcessShutdownParameters(0x3FF, 0))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    BackupEngine.Log("SetProcessShutdownParameters предупреждение (Win32=" + err + ")");
+                }
+            }
+            catch (Exception ex)
+            {
+                BackupEngine.Log("Ошибка SetProcessShutdownParameters: " + ex.Message);
+            }
+        }
+
+        public ShutdownBlocker(IntPtr existingHwnd, string reason)
+        {
+            EnsureEarlyShutdownOrder();
+            try
+            {
+                _hwnd = existingHwnd;
+                if (_hwnd == IntPtr.Zero)
+                {
+                    _ownedWindow = new GuardNativeWindow();
+                    _hwnd = _ownedWindow.Handle;
+                }
+
+                if (_hwnd != IntPtr.Zero)
+                {
+                    string safeReason = string.IsNullOrEmpty(reason)
+                        ? "ClearCore: saving backup before shutdown..."
+                        : reason;
+                    _reasonCreated = ShutdownBlockReasonCreate(_hwnd, safeReason);
+                    if (_reasonCreated)
+                    {
+                        BackupEngine.Log("Установлена блокировка завершения Windows (ShutdownBlockReasonCreate).");
+                    }
+                    else
+                    {
+                        int err = Marshal.GetLastWin32Error();
+                        BackupEngine.Log("Не удалось установить ShutdownBlockReasonCreate (Win32=" + err + ").");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                BackupEngine.Log("Исключение в ShutdownBlocker: " + ex.Message);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+
+            if (_reasonCreated && _hwnd != IntPtr.Zero)
+            {
+                try
+                {
+                    if (!ShutdownBlockReasonDestroy(_hwnd))
+                    {
+                        int err = Marshal.GetLastWin32Error();
+                        BackupEngine.Log("Предупреждение ShutdownBlockReasonDestroy (Win32=" + err + ").");
+                    }
+                    else
+                    {
+                        BackupEngine.Log("Блокировка завершения Windows снята (ShutdownBlockReasonDestroy).");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    BackupEngine.Log("Ошибка ShutdownBlockReasonDestroy: " + ex.Message);
+                }
+            }
+
+            if (_ownedWindow != null)
+            {
+                try
+                {
+                    _ownedWindow.DestroyHandle();
+                }
+                catch (Exception ex)
+                {
+                    BackupEngine.Log("Ошибка уничтожения окна ShutdownBlocker: " + ex.Message);
+                }
+                _ownedWindow = null;
+            }
+        }
+    }
+
+    // ==========================================
     // SCHEDULE MANAGER
     // ==========================================
     public static class ScheduleManager
     {
-        public static void UpdateTasks(AppConfig cfg)
+        private const string ActiveStartupTask = "ClearCore_Startup";
+        private const string ActiveShutdownTask = "ClearCore_Shutdown";
+        private static readonly string[] LegacyStartupTasks = new string[] { "Savero_Startup", "Backuper_Startup" };
+        private static readonly string[] LegacyShutdownTasks = new string[] { "Savero_Shutdown", "Backuper_Shutdown" };
+        private const string RunSubKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private static readonly string[] TrackedRunValueNames = new string[]
+        {
+            "ClearCore", "ClearCore_Startup", "Savero", "Savero_Startup", "Backuper", "Backuper_Startup"
+        };
+
+        public sealed class SystemScheduleState
+        {
+            public bool ClearCoreStartupExists { get; set; }
+            public bool ClearCoreStartupAccessDenied { get; set; }
+            public bool StartupTaskNeedsUpdate { get; set; }
+            public List<string> LegacyStartupTasksFound { get; set; }
+            public bool ClearCoreShutdownExists { get; set; }
+            public bool ClearCoreShutdownAccessDenied { get; set; }
+            public bool ShutdownTaskNeedsUpdate { get; set; }
+            public List<string> LegacyShutdownTasksFound { get; set; }
+            public List<string> HkcuRunEntries { get; set; }
+            public List<string> HklmRunEntries { get; set; }
+
+            public SystemScheduleState()
+            {
+                LegacyStartupTasksFound = new List<string>();
+                LegacyShutdownTasksFound = new List<string>();
+                HkcuRunEntries = new List<string>();
+                HklmRunEntries = new List<string>();
+            }
+
+            public bool HasAnyStartupTrigger
+            {
+                get
+                {
+                    return ClearCoreStartupExists ||
+                           LegacyStartupTasksFound.Count > 0 ||
+                           HkcuRunEntries.Count > 0 ||
+                           HklmRunEntries.Count > 0;
+                }
+            }
+
+            public bool HasAnyShutdownTrigger
+            {
+                get
+                {
+                    return ClearCoreShutdownExists ||
+                           LegacyShutdownTasksFound.Count > 0;
+                }
+            }
+        }
+
+        public sealed class TaskSyncResult
+        {
+            public bool Success { get; set; }
+            public bool AccessDenied { get; set; }
+            public bool EffectiveStartupEnabled { get; set; }
+            public bool EffectiveShutdownEnabled { get; set; }
+            public List<string> Errors { get; set; }
+            public List<string> CleanedLegacyItems { get; set; }
+
+            public TaskSyncResult()
+            {
+                Errors = new List<string>();
+                CleanedLegacyItems = new List<string>();
+            }
+        }
+
+        public static string GetCurrentExePath()
         {
             string exePath = null;
             try
@@ -6503,61 +7358,807 @@ namespace ClearCoreApp
                 if (proc != null && proc.MainModule != null)
                     exePath = proc.MainModule.FileName;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                BackupEngine.Log("Не удалось определить MainModule.FileName: " + ex.Message);
+            }
+
             if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
             {
                 exePath = Path.Combine(BackupEngine.AppDir, "ClearCore.exe");
             }
+            return exePath;
+        }
 
+        public static bool IsProcessElevated()
+        {
+            try
+            {
+                using (var id = WindowsIdentity.GetCurrent())
+                {
+                    var principal = new WindowsPrincipal(id);
+                    return principal.IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch (Exception ex)
+            {
+                BackupEngine.Log("Не удалось проверить права администратора: " + ex.Message);
+                return false;
+            }
+        }
+
+        private static bool RunSchtasks(string args, out int exitCode, out string stdout, out string stderr)
+        {
+            exitCode = -1;
+            stdout = "";
+            stderr = "";
+            try
+            {
+                Encoding oemEnc = Encoding.Default;
+                try
+                {
+                    oemEnc = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+                }
+                catch (Exception ex)
+                {
+                    BackupEngine.Log("Предупреждение OEM-кодировки для schtasks: " + ex.Message);
+                }
+
+                var psi = new ProcessStartInfo("schtasks.exe", args)
+                {
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    StandardOutputEncoding = oemEnc,
+                    StandardErrorEncoding = oemEnc
+                };
+
+                var outSb = new StringBuilder();
+                var errSb = new StringBuilder();
+
+                using (var proc = new Process())
+                {
+                    proc.StartInfo = psi;
+                    proc.OutputDataReceived += (s, e) => { if (e.Data != null) outSb.AppendLine(e.Data); };
+                    proc.ErrorDataReceived += (s, e) => { if (e.Data != null) errSb.AppendLine(e.Data); };
+
+                    if (!proc.Start())
+                    {
+                        stderr = "Failed to start schtasks.exe";
+                        return false;
+                    }
+
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+
+                    if (!proc.WaitForExit(15000))
+                    {
+                        try { proc.Kill(); }
+                        catch (Exception kex) { BackupEngine.Log("Ошибка принудительного завершения schtasks: " + kex.Message); }
+                        stderr = "schtasks.exe timed out (" + args + ")";
+                        BackupEngine.Log(stderr);
+                        return false;
+                    }
+
+                    proc.WaitForExit();
+                    exitCode = proc.ExitCode;
+                }
+
+                stdout = outSb.ToString().Trim();
+                stderr = errSb.ToString().Trim();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                stderr = ex.Message;
+                BackupEngine.Log(string.Format("Исключение запуска schtasks.exe ({0}): {1}", args, ex.Message));
+                return false;
+            }
+        }
+
+        private static bool IsAccessDeniedText(string stdout, string stderr)
+        {
+            string combined = ((stdout ?? "") + "\n" + (stderr ?? "")).ToLowerInvariant();
+            return combined.Contains("access is denied") ||
+                   combined.Contains("отказано в доступе") ||
+                   combined.Contains("0x80070005") ||
+                   combined.Contains("privilege") ||
+                   combined.Contains("привилеги");
+        }
+
+        private static bool IsTaskNotFoundText(string stdout, string stderr)
+        {
+            string combined = ((stdout ?? "") + "\n" + (stderr ?? "")).ToLowerInvariant();
+            return combined.Contains("cannot find the file") ||
+                   combined.Contains("does not exist") ||
+                   combined.Contains("не удается найти указанный файл") ||
+                   combined.Contains("не удаётся найти указанный файл") ||
+                   combined.Contains("указанная задача не существует") ||
+                   combined.Contains("0x80070002");
+        }
+
+        private static void QueryTaskState(string taskName, out bool exists, out bool accessDenied, out string rawXml)
+        {
+            exists = false;
+            accessDenied = false;
+            rawXml = "";
+
+            int code;
+            string stdout;
+            string stderr;
+            string args = string.Format("/query /tn \"{0}\" /xml", taskName);
+            if (!RunSchtasks(args, out code, out stdout, out stderr))
+            {
+                exists = true;
+                accessDenied = IsAccessDeniedText(stdout, stderr);
+                return;
+            }
+
+            if (code == 0)
+            {
+                exists = true;
+                rawXml = stdout ?? "";
+                return;
+            }
+
+            if (IsTaskNotFoundText(stdout, stderr))
+            {
+                exists = false;
+                return;
+            }
+
+            if (IsAccessDeniedText(stdout, stderr))
+            {
+                exists = true;
+                accessDenied = true;
+                BackupEngine.Log(string.Format("Нет доступа к проверке задачи {0}: {1}", taskName, string.IsNullOrEmpty(stderr) ? stdout : stderr));
+                return;
+            }
+
+            // Неизвестная ошибка — консервативно не скрываем возможное наличие задачи
+            exists = false;
+            BackupEngine.Log(string.Format("schtasks /query {0} завершился с кодом {1}: {2}", taskName, code, string.IsNullOrEmpty(stderr) ? stdout : stderr));
+        }
+
+        private static string DecodeXmlText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            return text
+                .Replace("&quot;", "\"")
+                .Replace("&apos;", "'")
+                .Replace("&lt;", "<")
+                .Replace("&gt;", ">")
+                .Replace("&amp;", "&")
+                .Trim();
+        }
+
+        private static bool TaskXmlNeedsUpdate(string rawXml, string expectedExePath, string expectedArg)
+        {
+            if (string.IsNullOrEmpty(rawXml)) return true;
+            try
+            {
+                var cmdMatch = Regex.Match(rawXml, @"<Command>\s*(.*?)\s*</Command>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                if (!cmdMatch.Success) return true;
+                string cmdVal = DecodeXmlText(cmdMatch.Groups[1].Value).Trim('"');
+                if (!string.Equals(cmdVal, expectedExePath, StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                var argMatch = Regex.Match(rawXml, @"<Arguments>\s*(.*?)\s*</Arguments>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                string argVal = argMatch.Success ? DecodeXmlText(argMatch.Groups[1].Value) : "";
+                if (argVal.IndexOf(expectedArg, StringComparison.OrdinalIgnoreCase) < 0)
+                    return true;
+
+                if (rawXml.IndexOf("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>", StringComparison.OrdinalIgnoreCase) < 0)
+                    return true;
+                if (rawXml.IndexOf("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>", StringComparison.OrdinalIgnoreCase) < 0)
+                    return true;
+
+                return false;
+            }
+            catch (Exception ex)
+            {
+                BackupEngine.Log("Ошибка анализа XML задачи планировщика: " + ex.Message);
+                return true;
+            }
+        }
+
+        private static bool IsTrackedRunEntry(string valueName, object rawData)
+        {
+            foreach (var name in TrackedRunValueNames)
+            {
+                if (string.Equals(valueName, name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            string data = rawData != null ? rawData.ToString() : "";
+            return data.IndexOf("ClearCore.exe", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   data.IndexOf("Savero.exe", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   data.IndexOf("Backuper.exe", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static List<string> FindRunEntriesInRoot(Microsoft.Win32.RegistryKey rootKey)
+        {
+            var found = new List<string>();
+            try
+            {
+                using (var key = rootKey.OpenSubKey(RunSubKeyPath, false))
+                {
+                    if (key == null) return found;
+                    foreach (var valName in key.GetValueNames())
+                    {
+                        object val = key.GetValue(valName);
+                        if (IsTrackedRunEntry(valName, val))
+                            found.Add(valName);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                BackupEngine.Log("Ошибка чтения ветки автозапуска реестра: " + ex.Message);
+            }
+            return found;
+        }
+
+        public static SystemScheduleState InspectSystemState()
+        {
+            var state = new SystemScheduleState();
+            string exePath = GetCurrentExePath();
+
+            bool exists;
+            bool denied;
+            string xml;
+
+            QueryTaskState(ActiveStartupTask, out exists, out denied, out xml);
+            state.ClearCoreStartupExists = exists;
+            state.ClearCoreStartupAccessDenied = denied;
+            if (exists && !denied)
+                state.StartupTaskNeedsUpdate = TaskXmlNeedsUpdate(xml, exePath, "--startup");
+
+            foreach (var legacy in LegacyStartupTasks)
+            {
+                bool lExists, lDenied;
+                string lXml;
+                QueryTaskState(legacy, out lExists, out lDenied, out lXml);
+                if (lExists) state.LegacyStartupTasksFound.Add(legacy);
+            }
+
+            QueryTaskState(ActiveShutdownTask, out exists, out denied, out xml);
+            state.ClearCoreShutdownExists = exists;
+            state.ClearCoreShutdownAccessDenied = denied;
+            if (exists && !denied)
+                state.ShutdownTaskNeedsUpdate = TaskXmlNeedsUpdate(xml, exePath, "--shutdown");
+
+            foreach (var legacy in LegacyShutdownTasks)
+            {
+                bool lExists, lDenied;
+                string lXml;
+                QueryTaskState(legacy, out lExists, out lDenied, out lXml);
+                if (lExists) state.LegacyShutdownTasksFound.Add(legacy);
+            }
+
+            state.HkcuRunEntries = FindRunEntriesInRoot(Microsoft.Win32.Registry.CurrentUser);
+            state.HklmRunEntries = FindRunEntriesInRoot(Microsoft.Win32.Registry.LocalMachine);
+            return state;
+        }
+
+        private static string BuildTaskXml(string exePath, string arguments, bool isShutdownEvent)
+        {
+            string userName = Environment.UserName;
+            try
+            {
+                using (var id = WindowsIdentity.GetCurrent())
+                {
+                    if (id != null && !string.IsNullOrEmpty(id.Name))
+                        userName = id.Name;
+                }
+            }
+            catch (Exception ex)
+            {
+                BackupEngine.Log("Не удалось получить имя пользователя WindowsIdentity: " + ex.Message);
+            }
+
+            string escUser = SecurityElement.Escape(userName);
+            string escExe = SecurityElement.Escape(exePath);
+            string escArgs = SecurityElement.Escape(arguments);
+
+            string triggerXml = isShutdownEvent
+                ? "    <EventTrigger>\r\n" +
+                  "      <Enabled>true</Enabled>\r\n" +
+                  "      <Subscription>&lt;QueryList&gt;&lt;Query Id=\"0\" Path=\"System\"&gt;&lt;Select Path=\"System\"&gt;*[System[(EventID=1074)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>\r\n" +
+                  "    </EventTrigger>"
+                : string.Format(
+                  "    <LogonTrigger>\r\n" +
+                  "      <Enabled>true</Enabled>\r\n" +
+                  "      <UserId>{0}</UserId>\r\n" +
+                  "    </LogonTrigger>", escUser);
+
+            var sb = new StringBuilder();
+            sb.AppendLine("<?xml version=\"1.0\" encoding=\"UTF-16\"?>");
+            sb.AppendLine("<Task version=\"1.3\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">");
+            sb.AppendLine("  <RegistrationInfo>");
+            sb.AppendLine("    <Description>ClearCore automatic backup task</Description>");
+            sb.AppendLine("  </RegistrationInfo>");
+            sb.AppendLine("  <Triggers>");
+            sb.AppendLine(triggerXml);
+            sb.AppendLine("  </Triggers>");
+            sb.AppendLine("  <Principals>");
+            sb.AppendLine("    <Principal id=\"Author\">");
+            sb.AppendLine(string.Format("      <UserId>{0}</UserId>", escUser));
+            sb.AppendLine("      <LogonType>InteractiveToken</LogonType>");
+            sb.AppendLine("      <RunLevel>LeastPrivilege</RunLevel>");
+            sb.AppendLine("    </Principal>");
+            sb.AppendLine("  </Principals>");
+            sb.AppendLine("  <Settings>");
+            sb.AppendLine("    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>");
+            sb.AppendLine("    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>");
+            sb.AppendLine("    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>");
+            sb.AppendLine("    <AllowHardTerminate>true</AllowHardTerminate>");
+            sb.AppendLine("    <StartWhenAvailable>false</StartWhenAvailable>");
+            sb.AppendLine("    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>");
+            sb.AppendLine("    <AllowStartOnDemand>true</AllowStartOnDemand>");
+            sb.AppendLine("    <Enabled>true</Enabled>");
+            sb.AppendLine("    <Hidden>false</Hidden>");
+            sb.AppendLine("    <RunOnlyIfIdle>false</RunOnlyIfIdle>");
+            sb.AppendLine("    <DisallowStartOnRemoteAppSession>false</DisallowStartOnRemoteAppSession>");
+            sb.AppendLine("    <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>");
+            sb.AppendLine("    <WakeToRun>false</WakeToRun>");
+            sb.AppendLine("    <ExecutionTimeLimit>PT72H</ExecutionTimeLimit>");
+            sb.AppendLine("    <Priority>7</Priority>");
+            sb.AppendLine("  </Settings>");
+            sb.AppendLine("  <Actions Context=\"Author\">");
+            sb.AppendLine("    <Exec>");
+            sb.AppendLine(string.Format("      <Command>\"{0}\"</Command>", escExe));
+            sb.AppendLine(string.Format("      <Arguments>{0}</Arguments>", escArgs));
+            sb.AppendLine("    </Exec>");
+            sb.AppendLine("  </Actions>");
+            sb.AppendLine("</Task>");
+            return sb.ToString();
+        }
+
+        private static bool CreateTaskViaXml(string taskName, string exePath, string arguments, bool isShutdownEvent, out bool accessDenied, out string errorMsg)
+        {
+            accessDenied = false;
+            errorMsg = "";
+            string tempXml = Path.Combine(Path.GetTempPath(), "ClearCore_Task_" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                File.WriteAllText(tempXml, BuildTaskXml(exePath, arguments, isShutdownEvent), Encoding.Unicode);
+
+                int code;
+                string stdout;
+                string stderr;
+                string args = string.Format("/create /tn \"{0}\" /xml \"{1}\" /f", taskName, tempXml);
+                bool started = RunSchtasks(args, out code, out stdout, out stderr);
+                if (!started || code != 0)
+                {
+                    accessDenied = IsAccessDeniedText(stdout, stderr);
+                    errorMsg = string.Format("schtasks /create {0} failed (code={1}): {2}",
+                        taskName, code, string.IsNullOrEmpty(stderr) ? stdout : stderr);
+                    BackupEngine.Log(errorMsg);
+                    return false;
+                }
+
+                bool exists, qDenied;
+                string rawXml;
+                QueryTaskState(taskName, out exists, out qDenied, out rawXml);
+                if (!exists)
+                {
+                    errorMsg = string.Format("Задача {0} не обнаружена после регистрации.", taskName);
+                    BackupEngine.Log(errorMsg);
+                    return false;
+                }
+
+                BackupEngine.Log(string.Format("Зарегистрирована/обновлена задача планировщика: {0} ({1})", taskName, arguments));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                errorMsg = string.Format("Ошибка создания задачи {0}: {1}", taskName, ex.Message);
+                BackupEngine.Log(errorMsg);
+                return false;
+            }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(tempXml)) File.Delete(tempXml);
+                }
+                catch (Exception tex)
+                {
+                    BackupEngine.Log("Не удалось удалить временный XML задачи " + tempXml + ": " + tex.Message);
+                }
+            }
+        }
+
+        private static bool DeleteTask(string taskName, out bool deletedOrAbsent, out bool accessDenied, out string errorMsg)
+        {
+            deletedOrAbsent = false;
+            accessDenied = false;
+            errorMsg = "";
+
+            bool exists, qDenied;
+            string rawXml;
+            QueryTaskState(taskName, out exists, out qDenied, out rawXml);
+            if (!exists && !qDenied)
+            {
+                deletedOrAbsent = true;
+                return false; // Не существовала
+            }
+
+            int code;
+            string stdout;
+            string stderr;
+            string args = string.Format("/delete /tn \"{0}\" /f", taskName);
+            bool started = RunSchtasks(args, out code, out stdout, out stderr);
+            if (started && code == 0)
+            {
+                bool stillExists, postDenied;
+                string postXml;
+                QueryTaskState(taskName, out stillExists, out postDenied, out postXml);
+                if (!stillExists && !postDenied)
+                {
+                    deletedOrAbsent = true;
+                    BackupEngine.Log("Удалена задача планировщика: " + taskName);
+                    return true;
+                }
+            }
+
+            if (IsTaskNotFoundText(stdout, stderr))
+            {
+                deletedOrAbsent = true;
+                return false;
+            }
+
+            accessDenied = qDenied || IsAccessDeniedText(stdout, stderr);
+            errorMsg = string.Format("schtasks /delete {0} failed (code={1}): {2}",
+                taskName, code, string.IsNullOrEmpty(stderr) ? stdout : stderr);
+            BackupEngine.Log(errorMsg);
+            return false;
+        }
+
+        private static bool SetHkcuStartupRun(string exePath, out string errorMsg)
+        {
+            errorMsg = "";
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunSubKeyPath, true)
+                                 ?? Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunSubKeyPath))
+                {
+                    if (key == null)
+                    {
+                        errorMsg = @"Не удалось открыть HKCU\" + RunSubKeyPath;
+                        BackupEngine.Log(errorMsg);
+                        return false;
+                    }
+                    key.SetValue(ActiveStartupTask, string.Format("\"{0}\" --startup", exePath), Microsoft.Win32.RegistryValueKind.String);
+                    BackupEngine.Log(@"Зарегистрирован автозапуск в реестре HKCU\...\Run: " + ActiveStartupTask);
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                errorMsg = "Ошибка записи в HKCU Run: " + ex.Message;
+                BackupEngine.Log(errorMsg);
+                return false;
+            }
+        }
+
+        private static void CleanRunRegistryEntries(List<string> cleanedItems, List<string> errors, ref bool accessDenied)
+        {
+            var hkcuEntries = FindRunEntriesInRoot(Microsoft.Win32.Registry.CurrentUser);
+            if (hkcuEntries.Count > 0)
+            {
+                try
+                {
+                    using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunSubKeyPath, true))
+                    {
+                        if (key != null)
+                        {
+                            foreach (var valName in hkcuEntries)
+                            {
+                                key.DeleteValue(valName, false);
+                                string label = @"HKCU\Run\" + valName;
+                                cleanedItems.Add(label);
+                                BackupEngine.Log("Удалён ключ автозапуска: " + label);
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    string err = "Ошибка удаления ключа из HKCU Run: " + ex.Message;
+                    errors.Add(err);
+                    BackupEngine.Log(err);
+                }
+            }
+
+            var hklmEntries = FindRunEntriesInRoot(Microsoft.Win32.Registry.LocalMachine);
+            if (hklmEntries.Count > 0)
+            {
+                try
+                {
+                    using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(RunSubKeyPath, true))
+                    {
+                        if (key != null)
+                        {
+                            foreach (var valName in hklmEntries)
+                            {
+                                key.DeleteValue(valName, false);
+                                string label = @"HKLM\Run\" + valName;
+                                cleanedItems.Add(label);
+                                BackupEngine.Log("Удалён ключ автозапуска: " + label);
+                            }
+                        }
+                    }
+                }
+                catch (UnauthorizedAccessException ex)
+                {
+                    accessDenied = true;
+                    string err = "Нет прав для удаления ключа из HKLM Run: " + ex.Message;
+                    errors.Add(err);
+                    BackupEngine.Log(err);
+                }
+                catch (SecurityException ex)
+                {
+                    accessDenied = true;
+                    string err = "Нет прав безопасности для удаления ключа из HKLM Run: " + ex.Message;
+                    errors.Add(err);
+                    BackupEngine.Log(err);
+                }
+                catch (Exception ex)
+                {
+                    string err = "Ошибка удаления ключа из HKLM Run: " + ex.Message;
+                    errors.Add(err);
+                    BackupEngine.Log(err);
+                }
+            }
+        }
+
+        public static TaskSyncResult UpdateTasks(AppConfig cfg)
+        {
+            var result = new TaskSyncResult();
+            if (cfg == null)
+            {
+                result.Success = false;
+                result.Errors.Add("AppConfig is null");
+                return result;
+            }
+
+            string exePath = GetCurrentExePath();
+            var initialState = InspectSystemState();
+            bool anyDenied = false;
+
+            // 1. Всегда очищаем устаревшие задачи Savero_* и Backuper_*
+            foreach (var legacy in LegacyStartupTasks)
+            {
+                bool absent, denied;
+                string err;
+                if (DeleteTask(legacy, out absent, out denied, out err))
+                    result.CleanedLegacyItems.Add(legacy);
+                else if (!absent)
+                {
+                    if (denied) anyDenied = true;
+                    if (!string.IsNullOrEmpty(err)) result.Errors.Add(err);
+                }
+            }
+            foreach (var legacy in LegacyShutdownTasks)
+            {
+                bool absent, denied;
+                string err;
+                if (DeleteTask(legacy, out absent, out denied, out err))
+                    result.CleanedLegacyItems.Add(legacy);
+                else if (!absent)
+                {
+                    if (denied) anyDenied = true;
+                    if (!string.IsNullOrEmpty(err)) result.Errors.Add(err);
+                }
+            }
+
+            // 2. Синхронизация автобэкапа при входе в Windows
             if (cfg.autoOnStartup)
             {
-                try
+                if (!initialState.ClearCoreStartupExists || initialState.StartupTaskNeedsUpdate)
                 {
-                    string args = string.Format("/create /tn \"ClearCore_Startup\" /tr \"\\\"{0}\\\" --silent\" /sc onlogon /f", exePath);
-                    Process.Start(new ProcessStartInfo("schtasks.exe", args) { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
-                    Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"Backuper_Startup\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
-                    BackupEngine.Log("Зарегистрирована задача автозапуска: ClearCore_Startup");
-
-                    // Разрешаем выполнение от батареи (для ноутбуков)
-                    string psCmd = "$t = Get-ScheduledTask -TaskName 'ClearCore_Startup' -ErrorAction SilentlyContinue; if ($t) { $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; Set-ScheduledTask $t }";
-                    Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + psCmd + "\"") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
+                    bool cDenied;
+                    string cErr;
+                    if (CreateTaskViaXml(ActiveStartupTask, exePath, "--startup", false, out cDenied, out cErr))
+                    {
+                        CleanRunRegistryEntries(result.CleanedLegacyItems, result.Errors, ref anyDenied);
+                    }
+                    else if (cDenied)
+                    {
+                        string runErr;
+                        if (SetHkcuStartupRun(exePath, out runErr))
+                        {
+                            BackupEngine.Log("Использован резервный автозапуск HKCU Run из-за ограничения прав Планировщика задач.");
+                        }
+                        else
+                        {
+                            anyDenied = true;
+                            if (!string.IsNullOrEmpty(cErr)) result.Errors.Add(cErr);
+                            if (!string.IsNullOrEmpty(runErr)) result.Errors.Add(runErr);
+                        }
+                    }
+                    else
+                    {
+                        if (!string.IsNullOrEmpty(cErr)) result.Errors.Add(cErr);
+                    }
                 }
-                catch { }
             }
             else
             {
-                try
+                bool absent, denied;
+                string err;
+                DeleteTask(ActiveStartupTask, out absent, out denied, out err);
+                if (!absent)
                 {
-                    Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"ClearCore_Startup\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
-                    Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"Backuper_Startup\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
+                    if (denied) anyDenied = true;
+                    if (!string.IsNullOrEmpty(err)) result.Errors.Add(err);
                 }
-                catch { }
+                CleanRunRegistryEntries(result.CleanedLegacyItems, result.Errors, ref anyDenied);
             }
 
+            // 3. Синхронизация автобэкапа перед выключением ПК
             if (cfg.autoOnShutdown)
             {
-                try
+                if (!initialState.ClearCoreShutdownExists || initialState.ShutdownTaskNeedsUpdate)
                 {
-                    string args = string.Format("/create /tn \"ClearCore_Shutdown\" /tr \"\\\"{0}\\\" --silent\" /sc onevent /ec System /mo \"*[System[(EventID=1074)]]\" /f", exePath);
-                    Process.Start(new ProcessStartInfo("schtasks.exe", args) { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
-                    Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"Backuper_Shutdown\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
-                    BackupEngine.Log("Зарегистрирована задача завершения: ClearCore_Shutdown");
-
-                    // Разрешаем выполнение от батареи (для ноутбуков)
-                    string psCmd = "$t = Get-ScheduledTask -TaskName 'ClearCore_Shutdown' -ErrorAction SilentlyContinue; if ($t) { $t.Settings.DisallowStartIfOnBatteries = $false; $t.Settings.StopIfGoingOnBatteries = $false; Set-ScheduledTask $t }";
-                    Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"" + psCmd + "\"") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
+                    bool cDenied;
+                    string cErr;
+                    if (!CreateTaskViaXml(ActiveShutdownTask, exePath, "--shutdown", true, out cDenied, out cErr))
+                    {
+                        if (cDenied) anyDenied = true;
+                        if (!string.IsNullOrEmpty(cErr)) result.Errors.Add(cErr);
+                    }
                 }
-                catch { }
             }
             else
             {
-                try
+                bool absent, denied;
+                string err;
+                DeleteTask(ActiveShutdownTask, out absent, out denied, out err);
+                if (!absent)
                 {
-                    Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"ClearCore_Shutdown\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
-                    Process.Start(new ProcessStartInfo("schtasks.exe", "/delete /tn \"Backuper_Shutdown\" /f") { WindowStyle = ProcessWindowStyle.Hidden, CreateNoWindow = true });
+                    if (denied) anyDenied = true;
+                    if (!string.IsNullOrEmpty(err)) result.Errors.Add(err);
                 }
-                catch { }
             }
+
+            var finalState = InspectSystemState();
+            result.AccessDenied = anyDenied;
+            result.EffectiveStartupEnabled = finalState.HasAnyStartupTrigger;
+            result.EffectiveShutdownEnabled = finalState.HasAnyShutdownTrigger;
+            result.Success = (result.Errors.Count == 0 &&
+                              result.EffectiveStartupEnabled == cfg.autoOnStartup &&
+                              result.EffectiveShutdownEnabled == cfg.autoOnShutdown);
+            return result;
+        }
+
+        public static TaskSyncResult UpdateTasksElevated(AppConfig cfg)
+        {
+            var result = new TaskSyncResult();
+            if (cfg == null)
+            {
+                result.Success = false;
+                result.Errors.Add("AppConfig is null");
+                return result;
+            }
+
+            string exePath = GetCurrentExePath();
+            var tempFiles = new List<string>();
+            string tempCmd = Path.Combine(Path.GetTempPath(), "ClearCore_Tasks_" + Guid.NewGuid().ToString("N") + ".cmd");
+            tempFiles.Add(tempCmd);
+
+            try
+            {
+                var cmdSb = new StringBuilder();
+                cmdSb.AppendLine("@echo off");
+
+                foreach (var legacy in LegacyStartupTasks)
+                    cmdSb.AppendLine(string.Format("schtasks.exe /delete /tn \"{0}\" /f >nul 2>&1", legacy));
+                foreach (var legacy in LegacyShutdownTasks)
+                    cmdSb.AppendLine(string.Format("schtasks.exe /delete /tn \"{0}\" /f >nul 2>&1", legacy));
+
+                if (cfg.autoOnStartup)
+                {
+                    string startupXml = Path.Combine(Path.GetTempPath(), "ClearCore_Startup_" + Guid.NewGuid().ToString("N") + ".xml");
+                    tempFiles.Add(startupXml);
+                    File.WriteAllText(startupXml, BuildTaskXml(exePath, "--startup", false), Encoding.Unicode);
+                    cmdSb.AppendLine(string.Format("schtasks.exe /create /tn \"{0}\" /xml \"{1}\" /f", ActiveStartupTask, startupXml));
+                }
+                else
+                {
+                    cmdSb.AppendLine(string.Format("schtasks.exe /delete /tn \"{0}\" /f >nul 2>&1", ActiveStartupTask));
+                    foreach (var valName in TrackedRunValueNames)
+                        cmdSb.AppendLine(string.Format("reg.exe delete \"HKLM\\{0}\" /v \"{1}\" /f >nul 2>&1", RunSubKeyPath, valName));
+                }
+
+                if (cfg.autoOnShutdown)
+                {
+                    string shutdownXml = Path.Combine(Path.GetTempPath(), "ClearCore_Shutdown_" + Guid.NewGuid().ToString("N") + ".xml");
+                    tempFiles.Add(shutdownXml);
+                    File.WriteAllText(shutdownXml, BuildTaskXml(exePath, "--shutdown", true), Encoding.Unicode);
+                    cmdSb.AppendLine(string.Format("schtasks.exe /create /tn \"{0}\" /xml \"{1}\" /f", ActiveShutdownTask, shutdownXml));
+                }
+                else
+                {
+                    cmdSb.AppendLine(string.Format("schtasks.exe /delete /tn \"{0}\" /f >nul 2>&1", ActiveShutdownTask));
+                }
+
+                File.WriteAllText(tempCmd, cmdSb.ToString(), Encoding.Default);
+
+                var psi = new ProcessStartInfo("cmd.exe", string.Format("/c \"{0}\"", tempCmd))
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+
+                using (var proc = Process.Start(psi))
+                {
+                    if (proc != null)
+                    {
+                        if (!proc.WaitForExit(30000))
+                        {
+                            result.Errors.Add("Elevated task update timed out.");
+                            BackupEngine.Log("Превышено время ожидания elevated-синхронизации задач.");
+                        }
+                        else if (proc.ExitCode != 0)
+                        {
+                            result.Errors.Add("Elevated task command exited with code " + proc.ExitCode);
+                            BackupEngine.Log("Elevated-синхронизация задач завершилась с кодом: " + proc.ExitCode);
+                        }
+                    }
+                }
+
+                bool dummyDenied = false;
+                CleanRunRegistryEntries(result.CleanedLegacyItems, result.Errors, ref dummyDenied);
+            }
+            catch (System.ComponentModel.Win32Exception wex)
+            {
+                if (wex.NativeErrorCode == 1223)
+                {
+                    result.AccessDenied = true;
+                    result.Errors.Add(I18n.CurrentLanguage == "en"
+                        ? "Administrator elevation was cancelled by the user (UAC)."
+                        : "Запрос прав администратора (UAC) отменён пользователем.");
+                    BackupEngine.Log("Пользователь отменил запрос UAC для синхронизации задач.");
+                }
+                else
+                {
+                    result.Errors.Add(wex.Message);
+                    BackupEngine.Log("Win32Exception при elevated-синхронизации задач: " + wex.Message);
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add(ex.Message);
+                BackupEngine.Log("Исключение при elevated-синхронизации задач: " + ex.Message);
+            }
+            finally
+            {
+                foreach (var tmp in tempFiles)
+                {
+                    try
+                    {
+                        if (File.Exists(tmp)) File.Delete(tmp);
+                    }
+                    catch (Exception tex)
+                    {
+                        BackupEngine.Log("Не удалось удалить временный файл elevated-скрипта " + tmp + ": " + tex.Message);
+                    }
+                }
+            }
+
+            var finalState = InspectSystemState();
+            result.EffectiveStartupEnabled = finalState.HasAnyStartupTrigger;
+            result.EffectiveShutdownEnabled = finalState.HasAnyShutdownTrigger;
+            result.Success = (result.Errors.Count == 0 &&
+                              result.EffectiveStartupEnabled == cfg.autoOnStartup &&
+                              result.EffectiveShutdownEnabled == cfg.autoOnShutdown);
+            return result;
         }
     }
 
@@ -6571,11 +8172,56 @@ namespace ClearCoreApp
         {
             try
             {
-                bool isSilent = args.Any(x => x.ToLower() == "--silent" || x.ToLower() == "--auto" || x.ToLower() == "-s" || x.ToLower() == "--startup" || x.ToLower() == "--shutdown");
+                var lowerArgs = (args ?? new string[0])
+                    .Where(x => !string.IsNullOrEmpty(x))
+                    .Select(x => x.Trim().ToLowerInvariant())
+                    .ToList();
 
-                if (isSilent)
+                bool isForceManual = lowerArgs.Any(x => x == "--now" || x == "--force-backup");
+                bool isShutdownTrigger = lowerArgs.Any(x => x == "--shutdown" || x == "--backup-on-shutdown");
+                bool isStartupTrigger = lowerArgs.Any(x =>
+                    x == "--startup" || x == "--logon" || x == "--backup-on-start" ||
+                    x == "--silent" || x == "--auto" || x == "-s");
+
+                if (isForceManual)
                 {
                     var cfg = BackupEngine.LoadConfig();
+                    BackupEngine.Log("Запуск принудительного консольного бэкапа (" + string.Join(" ", args) + ").");
+                    BackupEngine.SyncScannerConfig(cfg);
+                    BackupEngine.PerformBackup(cfg);
+                    return;
+                }
+
+                if (isShutdownTrigger)
+                {
+                    var cfg = BackupEngine.LoadConfig();
+                    if (cfg == null || !cfg.autoOnShutdown)
+                    {
+                        BackupEngine.Log("Автобэкап при выключении отменён (аргументы: " + string.Join(" ", args) + "): опция autoOnShutdown=false в config.json.");
+                        if (cfg != null) ScheduleManager.UpdateTasks(cfg);
+                        return;
+                    }
+
+                    BackupEngine.Log("Запуск автобэкапа перед выключением ПК по задаче планировщика (" + string.Join(" ", args) + ").");
+                    using (new ShutdownBlocker(IntPtr.Zero, I18n.T("ShutdownBlockReason")))
+                    {
+                        BackupEngine.SyncScannerConfig(cfg);
+                        BackupEngine.PerformBackup(cfg);
+                    }
+                    return;
+                }
+
+                if (isStartupTrigger)
+                {
+                    var cfg = BackupEngine.LoadConfig();
+                    if (cfg == null || !cfg.autoOnStartup)
+                    {
+                        BackupEngine.Log("Автобэкап при входе в Windows отменён (аргументы: " + string.Join(" ", args) + "): опция autoOnStartup=false в config.json. Выполняется очистка задач.");
+                        if (cfg != null) ScheduleManager.UpdateTasks(cfg);
+                        return;
+                    }
+
+                    BackupEngine.Log("Запуск автобэкапа при входе в Windows (" + string.Join(" ", args) + ").");
                     ScheduleManager.UpdateTasks(cfg);
                     BackupEngine.SyncScannerConfig(cfg);
                     BackupEngine.PerformBackup(cfg);

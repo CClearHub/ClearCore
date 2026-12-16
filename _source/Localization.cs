@@ -256,7 +256,22 @@ namespace ClearCoreApp
                     { "WallpaperVisibilityLabel", "Видимость" },
                     { "WallpaperSettingsVisibilityLabel", "Видимость в настройках" },
                     { "WallpaperBlurLabel", "Размытие изображения" },
-                    { "WallpaperSmoothFadeLabel", "Плавный переход к фону" }
+                    { "WallpaperSmoothFadeLabel", "Плавный переход к фону" },
+                    { "ShutdownBlockReason", "ClearCore: сохранение резервной копии перед выключением ПК..." },
+                    { "TaskErrorTitle", "Ошибка Планировщика задач" },
+                    { "TaskAdminRequiredTitle", "Требуются права администратора" },
+                    { "TaskAdminRequiredPrompt", "Для изменения или удаления задачи автобэкапа в Планировщике задач Windows требуются права администратора.\n\nПовторить операцию с правами администратора (UAC)?" },
+                    { "TaskSyncFailedMsg", "Не удалось синхронизировать настройку с Windows. Состояние переключателя возвращено к реальному состоянию системы.\n\nПодробности:\n{0}" },
+                    { "TaskDesyncFailedMsg", "В Windows обнаружены активные или устаревшие задачи автобэкапа, которые не удалось удалить автоматически. Настройки синхронизированы с реальным состоянием системы.\n\nПодробности:\n{0}" },
+                    { "StorageNotWritableTitle", "Папка недоступна для записи" },
+                    { "StorageNotWritableMsg", "Не удаётся записать файлы в указанную папку для бэкапов:\n{0}\n\nПричина: {1}\n\nВыберите другую папку с правами записи (например, на другом диске или в папке пользователя)." },
+                    { "FilteredEmptyTitle", "Все элементы скрыты фильтрами" },
+                    { "FilteredEmptySubtitle", "Элементы есть в списке, но скрыты текущими фильтрами отображения (в разделе «Настройки → Общие → Поиск игр и сохранений»)." },
+                    { "ItemsHiddenSuffix", " (скрыто фильтром: {0})" },
+                    { "ManifestInvalidMsg", "Скачанный файл базы данных повреждён или имеет неверный формат. Предыдущая локальная база игр сохранена без изменений." },
+                    { "RestoreFromZipNotice", "Восстановление из ZIP-архива..." },
+                    { "RootMissingTip", "Папка или диск сейчас недоступны (отключён внешний диск или путь не существует)." },
+                    { "RcloneInvalidRemoteMsg", "Сначала выберите настроенное облачное хранилище (Remote) в списке. Если список пуст — настройте подключение через «rclone config»." }
                 }
             },
             {
@@ -500,7 +515,22 @@ namespace ClearCoreApp
                     { "WallpaperVisibilityLabel", "Visibility" },
                     { "WallpaperSettingsVisibilityLabel", "Visibility in settings" },
                     { "WallpaperBlurLabel", "Image blur" },
-                    { "WallpaperSmoothFadeLabel", "Smooth fade to background" }
+                    { "WallpaperSmoothFadeLabel", "Smooth fade to background" },
+                    { "ShutdownBlockReason", "ClearCore: saving backup before PC shutdown..." },
+                    { "TaskErrorTitle", "Task Scheduler Error" },
+                    { "TaskAdminRequiredTitle", "Administrator Privileges Required" },
+                    { "TaskAdminRequiredPrompt", "Administrator privileges are required to modify or remove the auto-backup task in Windows Task Scheduler.\n\nRetry with administrator privileges (UAC)?" },
+                    { "TaskSyncFailedMsg", "Failed to synchronize this setting with Windows. The checkbox has been reverted to match the actual OS state.\n\nDetails:\n{0}" },
+                    { "TaskDesyncFailedMsg", "Active or legacy auto-backup tasks were detected in Windows and could not be removed automatically. Settings have been synced to match actual OS state.\n\nDetails:\n{0}" },
+                    { "StorageNotWritableTitle", "Folder Not Writable" },
+                    { "StorageNotWritableMsg", "Cannot write files to the selected backup folder:\n{0}\n\nReason: {1}\n\nPlease choose another folder with write permissions (for example, on another drive or inside your user folder)." },
+                    { "FilteredEmptyTitle", "All items hidden by filters" },
+                    { "FilteredEmptySubtitle", "Items exist in your list, but are hidden by current visibility filters (see «Settings → General → Scanning»)." },
+                    { "ItemsHiddenSuffix", " (hidden by filters: {0})" },
+                    { "ManifestInvalidMsg", "The downloaded database file is corrupted or invalid. Your previous local game database has been preserved." },
+                    { "RestoreFromZipNotice", "Restoring from ZIP archive..." },
+                    { "RootMissingTip", "Folder or drive is currently unavailable (external drive disconnected or path does not exist)." },
+                    { "RcloneInvalidRemoteMsg", "Please select a configured cloud remote first. If the list is empty, configure a remote using «rclone config»." }
                 }
             }
         };

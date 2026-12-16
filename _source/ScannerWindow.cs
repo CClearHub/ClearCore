@@ -511,6 +511,7 @@ namespace ClearCoreApp
                     description = I18n.CurrentLanguage == "en" ? "Auto-detected via PCGamingWiki database" : "Автоматически найдено через базу PCGamingWiki",
                     paths = g.paths,
                     registryKeys = g.registryKeys,
+                    cloudStores = g.cloudStores != null ? new List<string>(g.cloudStores) : new List<string>(),
                     lastSize = g.totalBytes,
                     lastBackup = I18n.CurrentLanguage == "en" ? "Pending backup" : "Ожидает бэкапа"
                 };
