@@ -1,0 +1,2 @@
+rust_src/**/*.rs linguist-detectable=true
+_source/** linguist-vendored
