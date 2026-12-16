@@ -1,0 +1,22 @@
+[package]
+name = "clearcore-app"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "ClearCore"
+path = "src/main.rs"
+
+[dependencies]
+clearcore-core = { path = "../clearcore-core" }
+clearcore-win = { path = "../clearcore-win" }
+anyhow.workspace = true
+iced.workspace = true
+rfd.workspace = true
+image.workspace = true
+tokio.workspace = true
+
+[build-dependencies]
+winresource = "0.1"

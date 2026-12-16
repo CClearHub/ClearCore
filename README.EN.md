@@ -4,14 +4,14 @@
 
 # ClearCore — Game Saves, App Settings & Registry Backup Manager
 
-[![Release](https://img.shields.io/github/v/release/reonsyy/ClearCore?style=flat-square&color=6366f1&label=Release)](https://github.com/reonsyy/ClearCore/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/reonsyy/ClearCore/total?style=flat-square&color=0ea5e9&label=Downloads)](https://github.com/reonsyy/ClearCore/releases)
-[![Stars](https://img.shields.io/github/stars/reonsyy/ClearCore?style=flat-square&color=f59e0b)](https://github.com/reonsyy/ClearCore/stargazers)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/reonsyy/ClearCore/releases/latest)
-[![License](https://img.shields.io/github/license/reonsyy/ClearCore?style=flat-square&color=10b981)](LICENSE)
-[![Open Source](https://img.shields.io/badge/Open%20Source-%E2%9D%A4-ef4444?style=flat-square)](https://github.com/reonsyy/ClearCore)
+[![Release](https://img.shields.io/github/v/release/CClearHub/ClearCore?style=flat-square&color=6366f1&label=Release)](https://github.com/CClearHub/ClearCore/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/CClearHub/ClearCore/total?style=flat-square&color=0ea5e9&label=Downloads)](https://github.com/CClearHub/ClearCore/releases)
+[![Stars](https://img.shields.io/github/stars/CClearHub/ClearCore?style=flat-square&color=f59e0b)](https://github.com/CClearHub/ClearCore/stargazers)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?style=flat-square&logo=windows&logoColor=white)](https://github.com/CClearHub/ClearCore/releases/latest)
+[![License](https://img.shields.io/github/license/CClearHub/ClearCore?style=flat-square&color=10b981)](LICENSE)
+[![Open Source](https://img.shields.io/badge/Open%20Source-%E2%9D%A4-ef4444?style=flat-square)](https://github.com/CClearHub/ClearCore)
 
-[![Download ClearCore.exe](https://img.shields.io/badge/Download-ClearCore.exe-6366f1?style=for-the-badge&logo=github&logoColor=white)](https://github.com/reonsyy/ClearCore/releases/latest)
+[![Download ClearCore.exe](https://img.shields.io/badge/Download-ClearCore.exe-6366f1?style=for-the-badge&logo=github&logoColor=white)](https://github.com/CClearHub/ClearCore/releases/latest)
 
 <p><a href="https://t.me/clear_hub"><img src="assets/telegram-banner-clearhub-en.svg" alt="Telegram — ClearHub" width="100%" /></a></p>
 
@@ -21,7 +21,7 @@
 
 ---
 
-**ClearCore** is a lightweight, standalone portable Windows utility (pure C# / WPF on .NET Framework 4.x, zero external runtime dependencies) designed to back up and restore game saves, application configurations, and Windows registry keys.
+**ClearCore** is a fast, standalone portable Windows utility (native Rust + Iced 0.13 GPU/WGSL rendering, zero external runtime dependencies) designed to back up and restore game saves, application configurations, and Windows registry keys.
 
 ---
 
@@ -40,7 +40,7 @@
 
 <h2><code> QUICK START </code></h2>
 
-1. Download **`ClearCore.exe`** from the **[Releases](https://github.com/reonsyy/ClearCore/releases/latest)** page.
+1. Download **`ClearCore.exe`** from the **[Releases](https://github.com/CClearHub/ClearCore/releases/latest)** page.
 2. Place it in any folder (completely portable — creates `config.json` and `Storage\` next to itself).
 3. Run **`ClearCore.exe`**.
    > Run **as Administrator** if backing up or restoring paths inside `C:\Program Files\` or `HKLM` registry keys.
@@ -52,22 +52,22 @@
 <details>
 <summary><em><code> Click to expand build instructions and repository layout </code></em></summary>
 
-### Build without Visual Studio
-ClearCore compiles using the built-in Windows C# compiler (`csc.exe` from `.NET Framework 4.0`):
+### Build Rust Edition (v2.0.0+)
+Requires the Rust toolchain (`cargo`):
 
 ```bat
-_source\build_csc.bat
+_source_rust_build.bat
 ```
 
 Or via PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File _source\build.ps1
+powershell -ExecutionPolicy Bypass -File build_rust.ps1
 ```
 
 ### Repository Layout
-- `_source/` — C# / WPF source files, localization (`RU` / `EN`), icons, and build scripts
-- `_source/Install_Auto_Tasks.bat` — Windows Task Scheduler setup for automated startup/shutdown backups
+- `rust_src/` — ClearCore v2.0.0+ Rust workspace (`clearcore-app`, `clearcore-core`, `clearcore-win`)
+- `_source/` — Legacy C# / WPF reference source, localization (`RU` / `EN`), and build scripts
 - `assets/` — Repository cover banner and graphics
 
 </details>
@@ -75,5 +75,5 @@ powershell -ExecutionPolicy Bypass -File _source\build.ps1
 ---
 
 <div align="center">
-  <sub>Built with pure C# / WPF • <a href="LICENSE">MIT License</a></sub>
+  <sub>Built with native Rust + Iced GPU • <a href="LICENSE">MIT License</a></sub>
 </div>

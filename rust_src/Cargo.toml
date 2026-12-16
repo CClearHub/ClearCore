@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+    "clearcore-win",
+    "clearcore-core",
+    "clearcore-app",
+]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2021"
+authors = ["ClearHub"]
+
+[workspace.dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["clock", "serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+rayon = "1.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+walkdir = "2"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+sha1 = "0.10"
+sha2 = "0.10"
+hex = "0.4"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+iced = { version = "0.13", default-features = false, features = ["wgpu", "image-without-codecs", "svg", "tokio"] }
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_System_Shutdown",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

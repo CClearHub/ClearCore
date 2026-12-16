@@ -1,0 +1,12 @@
+[package]
+name = "clearcore-win"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+windows.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true

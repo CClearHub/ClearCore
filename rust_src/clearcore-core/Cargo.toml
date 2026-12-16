@@ -1,0 +1,21 @@
+[package]
+name = "clearcore-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+
+[dependencies]
+clearcore-win = { path = "../clearcore-win" }
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+rayon.workspace = true
+zip.workspace = true
+walkdir.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+hex.workspace = true

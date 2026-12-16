@@ -16,3 +16,6 @@ Backuper.exe
 Thumbs.db
 .vs/
 *.user
+
+# Rust build artifacts
+rust_src/target/
