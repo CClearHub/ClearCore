@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use clearcore_core::i18n::{t, Language};
 use clearcore_core::models::{compare_display_names, AppConfig, BackupItem};
 use iced::widget::{
@@ -19,35 +21,42 @@ pub fn modal_shell<'a>(
     title: impl Into<String>,
     subtitle: Option<String>,
     max_w: f32,
+    win_size: (f32, f32),
     body: Element<'a, Message>,
 ) -> Element<'a, Message> {
+    let small = win_size.0 < 1000.0 || win_size.1 < 700.0;
     let title_str = title.into();
-    let mut title_col = column![text(title_str).size(21).color(pal.text)].spacing(3);
+    let mut title_col =
+        column![text(title_str).size(if small { 19 } else { 24 }).color(pal.text)].spacing(4);
     if let Some(sub) = subtitle {
         if !sub.trim().is_empty() {
-            title_col = title_col.push(text(sub).size(14).color(pal.muted_text));
+            title_col = title_col.push(text(sub).size(16.5).color(pal.muted_text));
         }
     }
 
     let close_btn = button(
-        container(svg_icon(icons::CLOSE, 15.0, pal.text))
+        container(svg_icon(icons::CLOSE, 17.0, pal.text))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill),
     )
-    .width(34)
-    .height(34)
+    .width(if small { 32 } else { 38 })
+    .height(if small { 32 } else { 38 })
     .padding(0)
-    .style(secondary_button_style(pal, 10.0))
+    .style(secondary_button_style(pal, 12.0))
     .on_press(Message::CloseOverlay);
 
     let header = row![title_col, horizontal_space(), close_btn].align_y(Alignment::Center);
 
-    let card = container(column![header, body].spacing(14))
-        .max_width(max_w)
+    let clamped_w = max_w.min((win_size.0 - 40.0).max(320.0));
+    let clamped_h = (win_size.1 - 62.0).max(360.0);
+
+    let card = container(column![header, body].spacing(if small { 10 } else { 14 }))
+        .max_width(clamped_w)
+        .max_height(clamped_h)
         .width(Length::Fill)
-        .padding([20, 24])
+        .padding(if small { [14, 16] } else { [18, 22] })
         .style(modal_style(pal));
 
     let blocked_card = mouse_area(card).on_press(Message::NoOp);
@@ -55,7 +64,12 @@ pub fn modal_shell<'a>(
     let centered = container(blocked_card)
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding(24)
+        .padding(Padding {
+            top: 44.0,
+            right: 20.0,
+            bottom: 18.0,
+            left: 20.0,
+        })
         .center_x(Length::Fill)
         .center_y(Length::Fill);
 
@@ -73,12 +87,66 @@ pub fn modal_shell<'a>(
     )
 }
 
+pub fn expand_chevron<'a>(
+    pal: ThemePalette,
+    key: String,
+    is_expanded: bool,
+    compact: bool,
+) -> Element<'a, Message> {
+    let sz: u16 = if compact { 24 } else { 30 };
+    let ico = if is_expanded {
+        icons::CHEVRON_UP
+    } else {
+        icons::CHEVRON_DOWN
+    };
+    button(
+        container(svg_icon(
+            ico,
+            if compact { 12.0 } else { 15.0 },
+            if is_expanded { pal.accent_light } else { pal.muted_text },
+        ))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .center_x(Length::Fill)
+        .center_y(Length::Fill),
+    )
+    .width(sz)
+    .height(sz)
+    .padding(0)
+    .style(move |_, status| {
+        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+        button::Style {
+            background: Some(Background::Color(if hovered {
+                pal.hover
+            } else if is_expanded {
+                pal.accent_soft
+            } else {
+                Color::TRANSPARENT
+            })),
+            border: Border {
+                color: if hovered || is_expanded {
+                    pal.accent
+                } else {
+                    Color::TRANSPARENT
+                },
+                width: if hovered || is_expanded { 1.5 } else { 0.0 },
+                radius: f32::from(sz / 2).into(),
+            },
+            ..Default::default()
+        }
+    })
+    .on_press(Message::ToggleCardExpand(key))
+    .into()
+}
+
 pub fn view_overlay<'a>(
     overlay: &'a Overlay,
     cfg: &'a AppConfig,
     lang: Language,
     pal: ThemePalette,
     is_busy: bool,
+    win_size: (f32, f32),
+    expanded: &'a HashSet<String>,
 ) -> Option<Element<'a, Message>> {
     match overlay {
         Overlay::Settings => None, // Rendered via views::settings_view::view_settings
@@ -137,39 +205,41 @@ pub fn view_overlay<'a>(
             };
 
             let content = column![
-                text(field_lbl).size(13).color(pal.subtle_text),
+                text(field_lbl).size(16.0).color(pal.subtle_text),
                 row1,
                 row2,
                 row![
                     preview_box,
                     text_input("#818CF8", hex_input)
                         .on_input(Message::ColorPickerHexChanged)
-                        .padding([8, 12])
+                        .size(16.5)
+                        .padding([10, 14])
                         .width(Length::Fill)
                         .style(input_style(pal)),
                 ]
-                .spacing(10)
+                .spacing(12)
                 .align_y(Alignment::Center),
                 row![
                     horizontal_space(),
-                    button(text(t(lang, "BtnCancel")).size(13.5))
-                        .padding([8, 18])
-                        .style(secondary_button_style(pal, 10.0))
+                    button(text(t(lang, "BtnCancel")).size(16.0))
+                        .padding([10, 20])
+                        .style(secondary_button_style(pal, 12.0))
                         .on_press(Message::CloseOverlay),
-                    button(text(t(lang, "BtnApplyColor")).size(13.5))
-                        .padding([8, 22])
-                        .style(primary_button_style(pal, 10.0))
+                    button(text(t(lang, "BtnApplyColor")).size(16.0))
+                        .padding([10, 24])
+                        .style(primary_button_style(pal, 12.0))
                         .on_press(Message::ApplyColorPicker),
                 ]
-                .spacing(10),
+                .spacing(12),
             ]
-            .spacing(12);
+            .spacing(14);
 
             Some(modal_shell(
                 pal,
                 t(lang, "ColorPickerTitle"),
                 Some(t(lang, "ColorPickerSubtitle").to_string()),
                 420.0,
+                win_size,
                 content.into(),
             ))
         }
@@ -190,54 +260,120 @@ pub fn view_overlay<'a>(
                 "Выберите игры и программы — файлы сохранений и ветки реестра вернутся на исходные места."
             };
 
+            let wide = win_size.0 >= 1500.0;
+            let compact = win_size.0 < 1000.0 || win_size.1 < 700.0;
+            let (chk_sz, chk_txt, bt_sz, bt_pad, ban_sz): (u16, f32, f32, [u16; 2], f32) = if compact {
+                (16, 13.5, 13.5, [6, 12], 12.5)
+            } else if wide {
+                (24, 19.0, 17.5, [10, 20], 17.0)
+            } else {
+                (20, 17.0, 15.5, [8, 16], 15.5)
+            };
+
             let mut sorted_items: Vec<&BackupItem> = cfg.items.iter().collect();
             sorted_items.sort_by(|a, b| compare_display_names(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
 
-            let mut list_col = column![].spacing(8);
-            if sorted_items.is_empty() {
-                list_col = list_col.push(
-                    text(if is_en {
-                        "Backup list is empty"
-                    } else {
-                        "Список резервных копий пуст"
-                    })
-                    .size(14)
-                    .color(pal.muted_text),
-                );
-            } else {
-                for it in sorted_items {
-                    let checked = selected_ids.contains(&it.id);
-                    let id_clone = it.id.clone();
-                    let kind_lbl = if it.item_type.eq_ignore_ascii_case("Game") {
-                        if is_en { "Game" } else { "Игра" }
-                    } else if is_en {
-                        "App"
-                    } else {
-                        "Программа"
-                    };
-                    list_col = list_col.push(
-                        checkbox(format!("{} ({kind_lbl})", it.name), checked)
-                            .on_toggle(move |v| Message::ToggleRestoreItem(id_clone.clone(), v))
-                            .style(chk_style(pal))
-                            .size(16)
-                            .text_size(14),
+            let make_chk = |it: &'a BackupItem| -> Element<'a, Message> {
+                let checked = selected_ids.contains(&it.id);
+                let id_clone = it.id.clone();
+                let kind_lbl = if it.item_type.eq_ignore_ascii_case("Game") {
+                    if is_en { "Game" } else { "Игра" }
+                } else if is_en {
+                    "App"
+                } else {
+                    "Программа"
+                };
+                let key = format!("rst:{}", it.id);
+                let is_exp = expanded.contains(&key);
+                let head = row![
+                    checkbox(format!("{} ({kind_lbl})", it.name), checked)
+                        .on_toggle(move |v| Message::ToggleRestoreItem(id_clone.clone(), v))
+                        .style(chk_style(pal))
+                        .size(chk_sz)
+                        .text_size(chk_txt),
+                    expand_chevron(pal, key, is_exp, compact),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center);
+                let mut col = column![head].spacing(3);
+                if is_exp {
+                    let mut det = String::new();
+                    if it.last_size > 0 {
+                        det.push_str(&format_bytes(it.last_size));
+                    }
+                    if let Some(ts) = &it.last_backup {
+                        if !det.is_empty() {
+                            det.push_str(" • ");
+                        }
+                        det.push_str(ts);
+                    }
+                    let mut locs: Vec<String> = it.paths.clone();
+                    locs.extend(it.registry_keys.iter().cloned());
+                    if !locs.is_empty() {
+                        if !det.is_empty() {
+                            det.push_str(" • ");
+                        }
+                        det.push_str(&locs.join(" | "));
+                    }
+                    if det.is_empty() {
+                        det = t(lang, "NeverBackedUp").to_string();
+                    }
+                    col = col.push(
+                        container(text(det).size(if compact { 12.0 } else { 14.5 }).color(pal.muted_text))
+                            .padding(Padding {
+                                top: 0.0,
+                                right: 0.0,
+                                bottom: 4.0,
+                                left: if compact { 24.0 } else { 34.0 },
+                            }),
                     );
                 }
-            }
+                col.into()
+            };
 
-            let mut body_col = column![].spacing(12);
+            let gap: u16 = if compact { 6 } else if wide { 12 } else { 8 };
+            let list_col: Element<'a, Message> = if sorted_items.is_empty() {
+                text(if is_en {
+                    "Backup list is empty"
+                } else {
+                    "Список резервных копий пуст"
+                })
+                .size(if compact { 13.0 } else { 15.0 })
+                .color(pal.muted_text)
+                .into()
+            } else if wide {
+                let half = sorted_items.len().div_ceil(2);
+                let mut left = column![].spacing(gap).width(Length::FillPortion(1));
+                let mut right = column![].spacing(gap).width(Length::FillPortion(1));
+                for (i, it) in sorted_items.iter().enumerate() {
+                    if i < half {
+                        left = left.push(make_chk(it));
+                    } else {
+                        right = right.push(make_chk(it));
+                    }
+                }
+                row![left, right].spacing(16).width(Length::Fill).into()
+            } else {
+                let mut col = column![].spacing(gap);
+                for it in sorted_items.iter() {
+                    col = col.push(make_chk(it));
+                }
+                col.into()
+            };
+
+            let mut body_col = column![].spacing(if compact { 8 } else { 14 });
 
             let quick_row = row![
-                button(text(if is_en { "Select All" } else { "Выбрать все" }).size(12))
-                    .padding([6, 12])
-                    .style(secondary_button_style(pal, 10.0))
+                button(text(if is_en { "Select All" } else { "Выбрать все" }).size(bt_sz))
+                    .padding(bt_pad)
+                    .style(secondary_button_style(pal, 12.0))
                     .on_press(Message::RestoreSelectAll(true)),
-                button(text(if is_en { "Clear" } else { "Снять все" }).size(12))
-                    .padding([6, 12])
-                    .style(secondary_button_style(pal, 10.0))
+                button(text(if is_en { "Clear" } else { "Снять все" }).size(bt_sz))
+                    .padding(bt_pad)
+                    .style(secondary_button_style(pal, 12.0))
                     .on_press(Message::RestoreSelectAll(false)),
             ]
-            .spacing(8);
+            .spacing(if compact { 6 } else { 10 });
             body_col = body_col.push(quick_row);
 
             if *uac_needed {
@@ -247,8 +383,8 @@ pub fn view_overlay<'a>(
                     "Некоторые выбранные элементы затрагивают HKLM / ProgramData / Program Files — могут потребоваться права администратора."
                 };
                 body_col = body_col.push(
-                    container(text(msg).size(12.5).color(pal.accent_light))
-                        .padding([8, 12])
+                    container(text(msg).size(ban_sz).color(pal.accent_light))
+                        .padding(if compact { [6, 10] } else { [10, 14] })
                         .width(Length::Fill)
                         .style(card_style(pal, 10.0)),
                 );
@@ -267,8 +403,8 @@ pub fn view_overlay<'a>(
                     )
                 };
                 body_col = body_col.push(
-                    container(text(msg).size(12.5).color(pal.danger))
-                        .padding([8, 12])
+                    container(text(msg).size(ban_sz).color(pal.danger))
+                        .padding(if compact { [6, 10] } else { [10, 14] })
                         .width(Length::Fill)
                         .style(move |_| container::Style {
                             background: Some(Background::Color(pal.danger_soft)),
@@ -282,15 +418,26 @@ pub fn view_overlay<'a>(
                 );
             }
 
+            let banner_h = if compact { 46.0 } else { 58.0 };
+            let extra_h = if *uac_needed { banner_h } else { 0.0 }
+                + if !running_browsers.is_empty() { banner_h } else { 0.0 };
+            let restore_list_h = if compact {
+                (win_size.1 - 240.0 - extra_h).clamp(90.0, 420.0)
+            } else if wide {
+                (win_size.1 - 330.0 - extra_h).clamp(220.0, 780.0)
+            } else {
+                (win_size.1 - 325.0 - extra_h).clamp(130.0, 420.0)
+            };
+
             body_col = body_col.push(
                 scrollable(container(list_col).padding(Padding {
                     top: 6.0,
                     right: 8.0,
-                    bottom: 20.0,
+                    bottom: 16.0,
                     left: 4.0,
                 }))
                 .style(scroll_style(pal))
-                .height(Length::Fixed(340.0))
+                .height(Length::Fixed(restore_list_h))
                 .width(Length::Fill),
             );
 
@@ -301,8 +448,9 @@ pub fn view_overlay<'a>(
             } else {
                 "Восстановить выбранные"
             };
-            let btn_restore = button(text(restore_lbl).size(14))
-                .padding([10, 20])
+            let foot_pad: [u16; 2] = if compact { [7, 14] } else if wide { [12, 26] } else { [11, 22] };
+            let btn_restore = button(text(restore_lbl).size(bt_sz))
+                .padding(foot_pad)
                 .style(primary_button_style(pal, 14.0));
             let btn_restore = if is_busy || selected_ids.is_empty() {
                 btn_restore
@@ -312,16 +460,23 @@ pub fn view_overlay<'a>(
 
             let footer = row![
                 horizontal_space(),
-                button(text(t(lang, "BtnCancel")).size(14))
-                    .padding([10, 18])
+                button(text(t(lang, "BtnCancel")).size(bt_sz))
+                    .padding(foot_pad)
                     .style(secondary_button_style(pal, 14.0))
                     .on_press(Message::CloseOverlay),
                 btn_restore,
             ]
-            .spacing(10);
+            .spacing(if compact { 8 } else { 12 });
 
             body_col = body_col.push(footer);
-            Some(modal_shell(pal, title, Some(sub.to_string()), 740.0, body_col.into()))
+            Some(modal_shell(
+                pal,
+                title,
+                if compact { None } else { Some(sub.to_string()) },
+                if wide { 1560.0 } else { 740.0 },
+                win_size,
+                body_col.into(),
+            ))
         }
 
         Overlay::Scanner {
@@ -336,31 +491,49 @@ pub fn view_overlay<'a>(
                 "Сканер сохранений игр • База 12 500+ игр"
             };
 
+            let wide = win_size.0 >= 1500.0;
+            let compact = win_size.0 < 1000.0 || win_size.1 < 700.0;
+            let search_w: u16 = if compact { 190 } else if wide { 380 } else { 300 };
+            let scanner_list_h = if compact {
+                (win_size.1 - 262.0).clamp(110.0, 520.0)
+            } else if wide {
+                (win_size.1 - 285.0).clamp(240.0, 820.0)
+            } else {
+                (win_size.1 - 285.0).clamp(160.0, 520.0)
+            };
+            let (in_sz, in_pad, bt_sz, bt_pad): (f32, [u16; 2], f32, [u16; 2]) = if compact {
+                (14.0, [7, 11], 13.5, [6, 11])
+            } else if wide {
+                (18.0, [11, 16], 17.5, [10, 18])
+            } else {
+                (16.5, [10, 14], 15.5, [8, 16])
+            };
+
             let top_bar = row![
                 text_input(
                     if is_en { "Filter games..." } else { "Поиск игры..." },
                     search
                 )
                 .on_input(Message::ScannerSearchChanged)
-                .width(260)
-                .padding([7, 12])
-                .size(13)
+                .width(search_w)
+                .padding(in_pad)
+                .size(in_sz)
                 .style(input_style(pal)),
                 horizontal_space(),
-                button(text(if is_en { "All" } else { "Все" }).size(12))
-                    .padding([6, 12])
-                    .style(secondary_button_style(pal, 10.0))
+                button(text(if is_en { "All" } else { "Все" }).size(bt_sz))
+                    .padding(bt_pad)
+                    .style(secondary_button_style(pal, 12.0))
                     .on_press(Message::ScannerSelectMode(ScannerSelectKind::All)),
-                button(text(if is_en { "New" } else { "Только новые" }).size(12))
-                    .padding([6, 12])
-                    .style(secondary_button_style(pal, 10.0))
+                button(text(if is_en { "New" } else { "Только новые" }).size(bt_sz))
+                    .padding(bt_pad)
+                    .style(secondary_button_style(pal, 12.0))
                     .on_press(Message::ScannerSelectMode(ScannerSelectKind::NewOnly)),
-                button(text(if is_en { "None" } else { "Снять" }).size(12))
-                    .padding([6, 12])
-                    .style(secondary_button_style(pal, 10.0))
+                button(text(if is_en { "None" } else { "Снять" }).size(bt_sz))
+                    .padding(bt_pad)
+                    .style(secondary_button_style(pal, 12.0))
                     .on_press(Message::ScannerSelectMode(ScannerSelectKind::None)),
             ]
-            .spacing(8)
+            .spacing(if compact { 6 } else { 10 })
             .align_y(Alignment::Center);
 
             let content_area: Element<'_, Message> = if *scanning {
@@ -371,60 +544,100 @@ pub fn view_overlay<'a>(
                         } else {
                             "Сканирование Steam, Epic, GOG, Microsoft Store и системных папок..."
                         })
-                        .size(15)
+                        .size(18)
                         .color(pal.text),
                         progress_bar(0.0..=100.0, 60.0),
                     ]
-                    .spacing(12)
+                    .spacing(14)
                     .align_x(Alignment::Center),
                 )
-                .height(Length::Fixed(380.0))
+                .height(Length::Fixed(scanner_list_h))
                 .width(Length::Fill)
                 .center_x(Length::Fill)
                 .center_y(Length::Fill)
                 .into()
             } else {
                 let q = search.trim().to_lowercase();
-                let mut list_col = column![].spacing(8);
-                for g in results {
-                    if !q.is_empty() && !g.name.to_lowercase().contains(&q) {
-                        continue;
-                    }
+                let mut shown: Vec<&'a clearcore_core::models::DetectedGame> = results
+                    .iter()
+                    .filter(|g| q.is_empty() || g.name.to_lowercase().contains(&q))
+                    .collect();
+                shown.sort_by(|a, b| compare_display_names(&a.name, &b.name));
+
+                let (name_sz, info_sz, chk_sz, card_pad): (f32, f32, u16, [u16; 2]) =
+                    if compact {
+                        (14.5, 12.0, 17, [8, 12])
+                    } else if wide {
+                        (20.0, 15.5, 24, [15, 20])
+                    } else {
+                        (17.5, 14.5, 20, [13, 18])
+                    };
+
+                let make_card = |g: &'a clearcore_core::models::DetectedGame| -> Element<'a, Message> {
                     let gid = g.id.clone();
                     let status_tag = if g.already_added {
                         if is_en { " [added]" } else { " [добавлена]" }
                     } else {
                         ""
                     };
-                    let info_line = format!(
+                    let raw_info = format!(
                         "{} • {} {} • {}",
                         format_bytes(g.total_bytes),
                         g.file_count,
                         if is_en { "files" } else { "файлов" },
                         g.paths.join(" | ")
                     );
+                    let key = format!("scan:{}", g.id);
+                    let is_exp = expanded.contains(&key);
+                    let name_row = row![
+                        text(format!("{}{status_tag}", g.name))
+                            .size(name_sz)
+                            .color(pal.text),
+                        expand_chevron(pal, key, is_exp, compact),
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center);
+                    let mut info_col = column![name_row].spacing(if compact { 2 } else { 4 });
+                    if is_exp {
+                        info_col = info_col.push(text(raw_info).size(info_sz).color(pal.muted_text));
+                    }
                     let card_row = row![
                         checkbox("", g.is_selected)
                             .on_toggle(move |v| Message::ToggleScannedGame(gid.clone(), v))
+                            .size(chk_sz)
                             .style(chk_style(pal)),
-                        column![
-                            text(format!("{}{status_tag}", g.name))
-                                .size(14)
-                                .color(pal.text),
-                            text(info_line).size(11.5).color(pal.muted_text),
-                        ]
-                        .spacing(2),
+                        info_col,
                     ]
-                    .spacing(10)
+                    .spacing(if compact { 8 } else { 12 })
                     .align_y(Alignment::Center);
 
-                    list_col = list_col.push(
-                        container(card_row)
-                            .width(Length::Fill)
-                            .padding([10, 14])
-                            .style(card_style(pal, 12.0)),
-                    );
-                }
+                    container(card_row)
+                        .width(Length::Fill)
+                        .padding(card_pad)
+                        .style(card_style(pal, if compact { 10.0 } else { 14.0 }))
+                        .into()
+                };
+
+                let gap: u16 = if compact { 5 } else { 8 };
+                let list_col: Element<'a, Message> = if wide {
+                    let half = shown.len().div_ceil(2);
+                    let mut left = column![].spacing(gap).width(Length::FillPortion(1));
+                    let mut right = column![].spacing(gap).width(Length::FillPortion(1));
+                    for (i, g) in shown.iter().enumerate() {
+                        if i < half {
+                            left = left.push(make_card(g));
+                        } else {
+                            right = right.push(make_card(g));
+                        }
+                    }
+                    row![left, right].spacing(12).width(Length::Fill).into()
+                } else {
+                    let mut col = column![].spacing(gap);
+                    for g in shown.iter() {
+                        col = col.push(make_card(g));
+                    }
+                    col.into()
+                };
                 scrollable(container(list_col).padding(Padding {
                     top: 4.0,
                     right: 8.0,
@@ -432,7 +645,7 @@ pub fn view_overlay<'a>(
                     left: 4.0,
                 }))
                 .style(scroll_style(pal))
-                .height(Length::Fixed(400.0))
+                .height(Length::Fixed(scanner_list_h))
                 .width(Length::Fill)
                 .into()
             };
@@ -450,27 +663,30 @@ pub fn view_overlay<'a>(
                 } else {
                     format!("Найдено игр: {}", results.len())
                 })
-                .size(13)
+                .size(if compact { 13.0 } else if wide { 18.0 } else { 16.0 })
                 .color(pal.muted_text),
                 horizontal_space(),
-                button(text(t(lang, "BtnCancel")).size(14))
-                    .padding([9, 18])
+                button(text(t(lang, "BtnCancel")).size(bt_sz))
+                    .padding(if compact { [7, 14] } else if wide { [12, 24] } else { [11, 20] })
                     .style(secondary_button_style(pal, 14.0))
                     .on_press(Message::CloseOverlay),
-                button(text(add_lbl).size(14))
-                    .padding([9, 20])
+                button(text(add_lbl).size(bt_sz))
+                    .padding(if compact { [7, 14] } else if wide { [12, 26] } else { [11, 22] })
                     .style(primary_button_style(pal, 14.0))
                     .on_press(Message::AddSelectedScannedGames),
             ]
-            .spacing(10)
+            .spacing(if compact { 8 } else { 12 })
             .align_y(Alignment::Center);
 
             Some(modal_shell(
                 pal,
                 title,
                 None,
-                960.0,
-                column![top_bar, content_area, footer].spacing(12).into(),
+                if wide { 1560.0 } else { 960.0 },
+                win_size,
+                column![top_bar, content_area, footer]
+                    .spacing(if compact { 8 } else { 12 })
+                    .into(),
             ))
         }
 
@@ -488,32 +704,42 @@ pub fn view_overlay<'a>(
             } else {
                 "Добавить элемент • Автопоиск и свой путь"
             };
+            let compact = win_size.0 < 1000.0 || win_size.1 < 700.0;
+            let wide = win_size.0 >= 1500.0;
+            let (lbl_sz, inp_sz, inp_pad, bt_sz, bt_pad, sp): (f32, f32, [u16; 2], f32, [u16; 2], u16) =
+                if compact {
+                    (13.0, 14.0, [7, 11], 13.5, [6, 12], 8)
+                } else if wide {
+                    (18.0, 18.5, [12, 16], 18.0, [12, 20], 16)
+                } else {
+                    (16.0, 16.5, [10, 14], 16.0, [10, 16], 14)
+                };
             let drop_card = container(
-                row![
-                    column![
-                        text(if is_en {
-                            "Drop .lnk / .exe anywhere on the window or pick an executable to auto-detect saves & configs"
-                        } else {
-                            "Перетащите ярлык (.lnk) или .exe в окно, либо выберите файл для автопоиска конфигов и сейвов"
-                        })
-                        .size(13)
-                        .color(pal.text),
+                column![
+                    text(if is_en {
+                        "Drop .lnk / .exe anywhere on the window or pick an executable to auto-detect saves & configs"
+                    } else {
+                        "Перетащите ярлык (.lnk) или .exe в окно, либо выберите файл для автопоиска конфигов и сейвов"
+                    })
+                    .size(lbl_sz)
+                    .color(pal.text),
+                    row![
+                        button(text(if is_en { "Pick .exe / .lnk" } else { "Выбрать .exe / .lnk" }).size(bt_sz))
+                            .padding(bt_pad)
+                            .style(primary_button_style(pal, 12.0))
+                            .on_press(Message::AddProgPickFile),
+                        button(text(if is_en { "+ Folder" } else { "+ Папка" }).size(bt_sz))
+                            .padding(bt_pad)
+                            .style(secondary_button_style(pal, 12.0))
+                            .on_press(Message::AddProgPickFolder),
                     ]
-                    .width(Length::Fill),
-                    button(text(if is_en { "Pick .exe / .lnk" } else { "Выбрать .exe / .lnk" }).size(13))
-                        .padding([8, 14])
-                        .style(primary_button_style(pal, 12.0))
-                        .on_press(Message::AddProgPickFile),
-                    button(text(if is_en { "+ Folder" } else { "+ Папка" }).size(13))
-                        .padding([8, 14])
-                        .style(secondary_button_style(pal, 12.0))
-                        .on_press(Message::AddProgPickFolder),
+                    .spacing(if compact { 6 } else { 10 })
+                    .align_y(Alignment::Center),
                 ]
-                .spacing(10)
-                .align_y(Alignment::Center),
+                .spacing(if compact { 6 } else { 10 }),
             )
             .width(Length::Fill)
-            .padding([14, 16])
+            .padding(if compact { [9, 12] } else { [14, 16] })
             .style(move |_| container::Style {
                 background: Some(Background::Color(pal.accent_soft)),
                 border: Border {
@@ -535,7 +761,9 @@ pub fn view_overlay<'a>(
             let type_pick = pick_list(type_opts, selected_type, move |v| {
                 Message::AddProgTypeChanged(v == "Game" || v == "Игра")
             })
-            .width(160)
+            .width(if compact { 140 } else { 180 })
+            .text_size(inp_sz)
+            .padding(inp_pad)
             .style(pick_style(pal))
             .menu_style(pick_menu_style(pal));
 
@@ -543,79 +771,98 @@ pub fn view_overlay<'a>(
                 drop_card,
                 row![
                     column![
-                        text(if is_en { "Name:" } else { "Название:" }).size(12.5).color(pal.subtle_text),
+                        text(if is_en { "Name:" } else { "Название:" }).size(lbl_sz).color(pal.subtle_text),
                         text_input("OBS Studio / Elden Ring", name)
                             .on_input(Message::AddProgNameChanged)
-                            .padding([8, 12])
+                            .size(inp_sz)
+                            .padding(inp_pad)
                             .style(input_style(pal)),
                     ]
-                    .spacing(4)
+                    .spacing(if compact { 4 } else { 6 })
                     .width(Length::Fill),
                     column![
-                        text(if is_en { "Category:" } else { "Тип:" }).size(12.5).color(pal.subtle_text),
+                        text(if is_en { "Category:" } else { "Тип:" }).size(lbl_sz).color(pal.subtle_text),
                         type_pick,
                     ]
-                    .spacing(4),
+                    .spacing(if compact { 4 } else { 6 }),
                 ]
-                .spacing(12),
+                .spacing(if compact { 8 } else { 12 }),
                 column![
                     text(if is_en { "Paths (separated by ;):" } else { "Пути к папкам и файлам (через ;):" })
-                        .size(12.5)
+                        .size(lbl_sz)
                         .color(pal.subtle_text),
                     text_input(r"%APPDATA%\AppName; %DOCUMENTS%\MySave", paths_raw)
                         .on_input(Message::AddProgPathsChanged)
-                        .padding([8, 12])
+                        .size(inp_sz)
+                        .padding(inp_pad)
                         .style(input_style(pal)),
                 ]
-                .spacing(4),
+                .spacing(if compact { 4 } else { 6 }),
                 column![
                     text(if is_en { "Registry keys (separated by ;):" } else { "Ветки реестра (через ;):" })
-                        .size(12.5)
+                        .size(lbl_sz)
                         .color(pal.subtle_text),
                     text_input(r"HKEY_CURRENT_USER\Software\AppName", registry_raw)
                         .on_input(Message::AddProgRegistryChanged)
-                        .padding([8, 12])
+                        .size(inp_sz)
+                        .padding(inp_pad)
                         .style(input_style(pal)),
                 ]
-                .spacing(4),
+                .spacing(if compact { 4 } else { 6 }),
                 column![
                     text(if is_en { "Description:" } else { "Описание:" })
-                        .size(12.5)
+                        .size(lbl_sz)
                         .color(pal.subtle_text),
                     text_input("", description)
                         .on_input(Message::AddProgDescChanged)
-                        .padding([8, 12])
+                        .size(inp_sz)
+                        .padding(inp_pad)
                         .style(input_style(pal)),
                 ]
-                .spacing(4),
+                .spacing(if compact { 4 } else { 6 }),
             ]
-            .spacing(12);
+            .spacing(sp);
 
-            let mut col = column![form].spacing(12);
+            let mut form_inner = column![form].spacing(sp);
             if !status_msg.is_empty() {
-                col = col.push(
-                    container(text(status_msg).size(12.5).color(pal.text))
+                form_inner = form_inner.push(
+                    container(text(status_msg).size(lbl_sz).color(pal.text))
                         .width(Length::Fill)
-                        .padding([10, 12])
+                        .padding(if compact { [7, 10] } else { [12, 14] })
                         .style(card_style(pal, 10.0)),
                 );
             }
 
+            let add_scroll_h = if compact {
+                (win_size.1 - 215.0).clamp(150.0, 520.0)
+            } else {
+                (win_size.1 - 255.0).clamp(200.0, 620.0)
+            };
+            let form_scroll = scrollable(container(form_inner).padding(Padding {
+                top: 2.0,
+                right: 10.0,
+                bottom: 8.0,
+                left: 2.0,
+            }))
+            .style(scroll_style(pal))
+            .height(Length::Fixed(add_scroll_h))
+            .width(Length::Fill);
+
             let footer = row![
                 horizontal_space(),
-                button(text(t(lang, "BtnCancel")).size(14))
-                    .padding([9, 18])
+                button(text(t(lang, "BtnCancel")).size(bt_sz))
+                    .padding(if compact { [7, 14] } else { [11, 20] })
                     .style(secondary_button_style(pal, 14.0))
                     .on_press(Message::CloseOverlay),
-                button(text(if is_en { "Save" } else { "Сохранить" }).size(14))
-                    .padding([9, 22])
+                button(text(if is_en { "Save" } else { "Сохранить" }).size(bt_sz))
+                    .padding(if compact { [7, 16] } else { [11, 24] })
                     .style(primary_button_style(pal, 14.0))
                     .on_press(Message::AddProgSave),
             ]
-            .spacing(10);
+            .spacing(12);
 
-            col = col.push(footer);
-            Some(modal_shell(pal, title, None, 720.0, col.into()))
+            let col = column![form_scroll, footer].spacing(14);
+            Some(modal_shell(pal, title, None, if wide { 960.0 } else { 720.0 }, win_size, col.into()))
         }
 
         Overlay::Info { title, body } => {
@@ -624,7 +871,7 @@ pub fn view_overlay<'a>(
                     scrollable(
                         container(
                             text(body)
-                                .size(15.5)
+                                .size(17.5)
                                 .line_height(1.5)
                                 .color(pal.text),
                         )
@@ -638,20 +885,20 @@ pub fn view_overlay<'a>(
                     .style(scroll_style(pal))
                     .height(Length::Shrink)
                 )
-                .max_height(400.0)
+                .max_height((win_size.1 - 245.0).clamp(160.0, 460.0))
                 .width(Length::Fill)
-                .padding([16, 18])
+                .padding([18, 22])
                 .style(card_style(pal, 16.0)),
                 row![
                     horizontal_space(),
-                    button(text(if lang == Language::En { "Got it" } else { "Понятно" }).size(13.5))
-                        .padding([8, 22])
+                    button(text(if lang == Language::En { "Got it" } else { "Понятно" }).size(16.5))
+                        .padding([10, 24])
                         .style(primary_button_style(pal, 14.0))
                         .on_press(Message::CloseOverlay),
                 ],
             ]
-            .spacing(14);
-            Some(modal_shell(pal, title, None, 540.0, content.into()))
+            .spacing(16);
+            Some(modal_shell(pal, title, None, 580.0, win_size, content.into()))
         }
 
         Overlay::Alert {
@@ -661,20 +908,20 @@ pub fn view_overlay<'a>(
         } => {
             let txt_col = if *is_error { pal.danger } else { pal.text };
             let content = column![
-                container(text(body).size(14).color(txt_col))
+                container(text(body).size(16.5).color(txt_col))
                     .width(Length::Fill)
-                    .padding([14, 16])
-                    .style(card_style(pal, 12.0)),
+                    .padding([18, 20])
+                    .style(card_style(pal, 14.0)),
                 row![
                     horizontal_space(),
-                    button(text(if lang == Language::En { "OK" } else { "Понятно" }).size(13.5))
-                        .padding([8, 22])
+                    button(text(if lang == Language::En { "OK" } else { "Понятно" }).size(16.5))
+                        .padding([10, 24])
                         .style(primary_button_style(pal, 12.0))
                         .on_press(Message::CloseOverlay),
                 ],
             ]
-            .spacing(14);
-            Some(modal_shell(pal, title, None, 480.0, content.into()))
+            .spacing(16);
+            Some(modal_shell(pal, title, None, 540.0, win_size, content.into()))
         }
 
         Overlay::Confirm {
@@ -684,25 +931,25 @@ pub fn view_overlay<'a>(
         } => {
             let is_en = lang == Language::En;
             let content = column![
-                container(text(body).size(14).color(pal.text))
+                container(text(body).size(16.5).color(pal.text))
                     .width(Length::Fill)
-                    .padding([14, 16])
-                    .style(card_style(pal, 12.0)),
+                    .padding([18, 20])
+                    .style(card_style(pal, 14.0)),
                 row![
                     horizontal_space(),
-                    button(text(t(lang, "BtnCancel")).size(13.5))
-                        .padding([8, 18])
+                    button(text(t(lang, "BtnCancel")).size(16.5))
+                        .padding([10, 20])
                         .style(secondary_button_style(pal, 12.0))
                         .on_press(Message::CloseOverlay),
-                    button(text(if is_en { "Yes" } else { "Да" }).size(13.5))
-                        .padding([8, 22])
+                    button(text(if is_en { "Yes" } else { "Да" }).size(16.5))
+                        .padding([10, 24])
                         .style(primary_button_style(pal, 12.0))
                         .on_press(Message::ConfirmActionProceed(action.clone())),
                 ]
-                .spacing(10),
+                .spacing(12),
             ]
-            .spacing(14);
-            Some(modal_shell(pal, title, None, 490.0, content.into()))
+            .spacing(16);
+            Some(modal_shell(pal, title, None, 540.0, win_size, content.into()))
         }
 
         Overlay::Prompt {
@@ -712,76 +959,80 @@ pub fn view_overlay<'a>(
             ..
         } => {
             let content = column![
-                text(label).size(13).color(pal.subtle_text),
+                text(label).size(16.0).color(pal.subtle_text),
                 text_input("", value)
                     .on_input(Message::PromptValueChanged)
-                    .padding([9, 12])
+                    .size(16.5)
+                    .padding([11, 14])
                     .style(input_style(pal)),
                 row![
                     horizontal_space(),
-                    button(text(t(lang, "BtnCancel")).size(13.5))
-                        .padding([8, 18])
+                    button(text(t(lang, "BtnCancel")).size(16.5))
+                        .padding([10, 20])
                         .style(secondary_button_style(pal, 12.0))
                         .on_press(Message::CloseOverlay),
-                    button(text("OK").size(13.5))
-                        .padding([8, 22])
+                    button(text("OK").size(16.5))
+                        .padding([10, 24])
                         .style(primary_button_style(pal, 12.0))
                         .on_press(Message::PromptSubmit),
                 ]
-                .spacing(10),
+                .spacing(12),
             ]
-            .spacing(12);
-            Some(modal_shell(pal, title, None, 520.0, content.into()))
+            .spacing(14);
+            Some(modal_shell(pal, title, None, 560.0, win_size, content.into()))
         }
 
         Overlay::AddRedirect { source, target } => {
             let is_en = lang == Language::En;
             let content = column![
-                text(t(lang, "RedirectSource")).size(13).color(pal.subtle_text),
+                text(t(lang, "RedirectSource")).size(16.0).color(pal.subtle_text),
                 row![
                     text_input(r"D:\Games\Saves", source)
                         .on_input(Message::RedirectSourceChanged)
-                        .padding([8, 12])
+                        .size(16.5)
+                        .padding([10, 14])
                         .width(Length::Fill)
                         .style(input_style(pal)),
-                    button(text(t(lang, "BtnBrowse")).size(12.5))
-                        .padding([8, 14])
-                        .style(secondary_button_style(pal, 10.0))
+                    button(text(t(lang, "BtnBrowse")).size(16.0))
+                        .padding([10, 16])
+                        .style(secondary_button_style(pal, 12.0))
                         .on_press(Message::BrowseRedirectSource),
                 ]
-                .spacing(8),
-                text(t(lang, "RedirectTarget")).size(13).color(pal.subtle_text),
+                .spacing(10),
+                text(t(lang, "RedirectTarget")).size(16.0).color(pal.subtle_text),
                 row![
                     text_input(r"E:\MovedSaves", target)
                         .on_input(Message::RedirectTargetChanged)
-                        .padding([8, 12])
+                        .size(16.5)
+                        .padding([10, 14])
                         .width(Length::Fill)
                         .style(input_style(pal)),
-                    button(text(t(lang, "BtnBrowse")).size(12.5))
-                        .padding([8, 14])
-                        .style(secondary_button_style(pal, 10.0))
+                    button(text(t(lang, "BtnBrowse")).size(16.0))
+                        .padding([10, 16])
+                        .style(secondary_button_style(pal, 12.0))
                         .on_press(Message::BrowseRedirectTarget),
                 ]
-                .spacing(8),
+                .spacing(10),
                 row![
                     horizontal_space(),
-                    button(text(t(lang, "BtnCancel")).size(13.5))
-                        .padding([8, 18])
+                    button(text(t(lang, "BtnCancel")).size(16.5))
+                        .padding([10, 20])
                         .style(secondary_button_style(pal, 12.0))
                         .on_press(Message::CloseOverlay),
-                    button(text(if is_en { "Add" } else { "Добавить" }).size(13.5))
-                        .padding([8, 22])
+                    button(text(if is_en { "Add" } else { "Добавить" }).size(16.5))
+                        .padding([10, 24])
                         .style(primary_button_style(pal, 12.0))
                         .on_press(Message::SubmitRedirect),
                 ]
-                .spacing(10),
+                .spacing(12),
             ]
-            .spacing(10);
+            .spacing(12);
             Some(modal_shell(
                 pal,
                 t(lang, "BtnAddRedirect"),
                 None,
-                560.0,
+                600.0,
+                win_size,
                 content.into(),
             ))
         }

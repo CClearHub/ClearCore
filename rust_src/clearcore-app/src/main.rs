@@ -2167,7 +2167,15 @@ impl ClearCoreApp {
                     }));
                 }
                 other => {
-                    if let Some(el) = view_overlay(other, &self.cfg, self.lang, self.pal, self.is_busy) {
+                    if let Some(el) = view_overlay(
+                        other,
+                        &self.cfg,
+                        self.lang,
+                        self.pal,
+                        self.is_busy,
+                        self.win_size,
+                        &self.expanded_cards,
+                    ) {
                         layers.push(el);
                     }
                 }

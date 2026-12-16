@@ -78,9 +78,9 @@ fn dark_circle_fab<'a>(
 
     tooltip(
         btn,
-        container(text(tip).size(12).color(pal.text))
-            .padding([6, 10])
-            .style(card_style(pal, 8.0)),
+        container(text(tip).size(15.0).color(pal.text))
+            .padding([8, 12])
+            .style(card_style(pal, 10.0)),
         tooltip::Position::Top,
     )
     .into()
@@ -103,14 +103,14 @@ fn card_action_btn<'a>(
     };
 
     let btn = button(
-        container(svg_icon(icon_bytes, 17.0, icon_color))
+        container(svg_icon(icon_bytes, 20.0, icon_color))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill),
     )
-    .width(42)
-    .height(40)
+    .width(48)
+    .height(46)
     .padding(0);
 
     let styled = if is_danger {
@@ -138,9 +138,9 @@ fn card_action_btn<'a>(
 
     tooltip(
         styled.on_press(msg),
-        container(text(tip).size(12).color(pal.text))
-            .padding([6, 10])
-            .style(card_style(pal, 8.0)),
+        container(text(tip).size(15.0).color(pal.text))
+            .padding([8, 12])
+            .style(card_style(pal, 10.0)),
         tooltip::Position::Top,
     )
     .into()
@@ -157,78 +157,84 @@ fn pill_color(pal: ThemePalette, active: bool) -> Color {
 pub fn view_main<'a>(props: MainViewProps<'a>) -> Element<'a, Message> {
     let pal = props.pal;
     let lang = props.lang;
+    let compact = props.win_width < 1060.0;
+    let pill_h: u16 = if compact { 60 } else { 70 };
+    let pill_pad: [u16; 2] = if compact { [0, 20] } else { [0, 32] };
+    let pill_txt: f32 = if compact { 16.5 } else { 18.5 };
+    let pill_ico: f32 = if compact { 19.0 } else { 22.0 };
+    let fab_sz: u16 = if compact { 62 } else { 72 };
+    let fab_ico: f32 = if compact { 27.0 } else { 32.0 };
 
-    // 1. Center Column Action Bar matching _source/MainWindow.cs exact proportions:
-    // Filter Pills height 64, padding (28, 0), FontSize 15.5, + and Search 64x64
+    // 1. Center Column Action Bar matching _source/MainWindow.cs exact proportions
     let all_active = props.filter_tab == FilterTab::All;
     let games_active = props.filter_tab == FilterTab::Games;
     let apps_active = props.filter_tab == FilterTab::Apps;
 
     let filter_pills = row![
         button(
-            container(text(t(lang, "FilterAll")).size(15.5))
+            container(text(t(lang, "FilterAll")).size(pill_txt))
                 .height(Length::Fill)
                 .center_y(Length::Fill),
         )
-        .height(64)
-        .padding([0, 28])
+        .height(pill_h)
+        .padding(pill_pad)
         .style(pill_button_style(pal, all_active))
         .on_press(Message::SetFilterTab(FilterTab::All)),
         button(
             container(
                 row![
-                    svg_icon(icons::GAMEPAD, 18.0, pill_color(pal, games_active)),
-                    text(t(lang, "FilterGames")).size(15.5),
+                    svg_icon(icons::GAMEPAD, pill_ico, pill_color(pal, games_active)),
+                    text(t(lang, "FilterGames")).size(pill_txt),
                 ]
-                .spacing(8)
+                .spacing(if compact { 8 } else { 10 })
                 .align_y(Alignment::Center),
             )
             .height(Length::Fill)
             .center_y(Length::Fill),
         )
-        .height(64)
-        .padding([0, 28])
+        .height(pill_h)
+        .padding(pill_pad)
         .style(pill_button_style(pal, games_active))
         .on_press(Message::SetFilterTab(FilterTab::Games)),
         button(
             container(
                 row![
-                    svg_icon(icons::MONITOR, 18.0, pill_color(pal, apps_active)),
-                    text(t(lang, "FilterApps")).size(15.5),
+                    svg_icon(icons::MONITOR, pill_ico, pill_color(pal, apps_active)),
+                    text(t(lang, "FilterApps")).size(pill_txt),
                 ]
-                .spacing(8)
+                .spacing(if compact { 8 } else { 10 })
                 .align_y(Alignment::Center),
             )
             .height(Length::Fill)
             .center_y(Length::Fill),
         )
-        .height(64)
-        .padding([0, 28])
+        .height(pill_h)
+        .padding(pill_pad)
         .style(pill_button_style(pal, apps_active))
         .on_press(Message::SetFilterTab(FilterTab::Apps)),
     ]
-    .spacing(10)
+    .spacing(if compact { 8 } else { 12 })
     .align_y(Alignment::Center);
 
     let right_top_actions = row![
         dark_circle_fab(
             icons::PLUS,
-            28.0,
-            64,
+            fab_ico,
+            fab_sz,
             t(lang, "TabAddProgramTip"),
             Message::OpenAddProgram,
             pal
         ),
         dark_circle_fab(
             icons::SEARCH,
-            28.0,
-            64,
+            fab_ico,
+            fab_sz,
             t(lang, "TabScannerTip"),
             Message::OpenScanner,
             pal
         ),
     ]
-    .spacing(12)
+    .spacing(if compact { 10 } else { 14 })
     .align_y(Alignment::Center);
 
     let action_bar = row![filter_pills, horizontal_space(), right_top_actions]
@@ -248,45 +254,45 @@ pub fn view_main<'a>(props: MainViewProps<'a>) -> Element<'a, Message> {
     let cards_body: Element<'_, Message> = if props.cfg.items.is_empty() {
         container(
             column![
-                text(t(lang, "EmptyTitle")).size(20).color(pal.text),
+                text(t(lang, "EmptyTitle")).size(24).color(pal.text),
                 text(t(lang, "EmptySubtitle"))
-                    .size(15.0)
+                    .size(18.0)
                     .color(pal.muted_text),
             ]
-            .spacing(12)
+            .spacing(14)
             .align_x(Alignment::Center),
         )
         .width(Length::Fill)
-        .padding([52, 32])
+        .padding([60, 40])
         .center_x(Length::Fill)
         .style(card_style(pal, 18.0))
         .into()
     } else if visible_items.is_empty() {
         container(
             column![
-                text(t(lang, "FilteredEmptyTitle")).size(19).color(pal.text),
+                text(t(lang, "FilteredEmptyTitle")).size(24).color(pal.text),
                 text(t(lang, "FilteredEmptySubtitle"))
-                    .size(14.5)
+                    .size(18.0)
                     .color(pal.muted_text),
             ]
-            .spacing(10)
+            .spacing(14)
             .align_x(Alignment::Center),
         )
         .width(Length::Fill)
-        .padding([44, 28])
+        .padding([60, 40])
         .center_x(Length::Fill)
         .style(card_style(pal, 18.0))
         .into()
     } else {
-        let mut cards_col = column![].spacing(12).width(Length::Fill);
+        let mut cards_col = column![].spacing(14).width(Length::Fill);
         for item in visible_items {
             cards_col = cards_col.push(build_item_card(item, &props));
         }
         cards_col.into()
     };
 
-    // Strict centered column width matching _source/MainWindow.cs (`MaxWidth = 820`, shrinking cleanly if window is narrower)
-    let center_w = (props.win_width - 196.0).clamp(480.0, 820.0);
+    // Strict centered column width (widened to 1020px max, adapts cleanly to 900px)
+    let center_w = (props.win_width - if compact { 188.0 } else { 220.0 }).clamp(480.0, 1020.0);
 
     let center_col = column![
         action_bar,
@@ -304,11 +310,11 @@ pub fn view_main<'a>(props: MainViewProps<'a>) -> Element<'a, Message> {
     .width(Length::Fixed(center_w))
     .height(Length::Fill);
 
-    // 3. Side Floating 64x64 Circle Buttons anchored directly to Left & Right edges of the Centered Column
+    // 3. Side Floating Circle Buttons anchored directly to Left & Right edges of the Centered Column
     let left_fab_col = container(dark_circle_fab(
         icons::RESTORE,
-        28.0,
-        64,
+        fab_ico,
+        fab_sz,
         t(lang, "TabRestoreTip"),
         Message::OpenRestore,
         pal,
@@ -326,30 +332,30 @@ pub fn view_main<'a>(props: MainViewProps<'a>) -> Element<'a, Message> {
         column![
             dark_circle_fab(
                 icons::BOLT,
-                28.0,
-                64,
+                fab_ico,
+                fab_sz,
                 t(lang, "BtnBackupNowTip"),
                 Message::RequestBackupNow,
                 pal,
             ),
             dark_circle_fab(
                 icons::FOLDER,
-                28.0,
-                64,
+                fab_ico,
+                fab_sz,
                 t(lang, "BtnOpenStorageTip"),
                 Message::OpenStorageRoot,
                 pal,
             ),
             dark_circle_fab(
                 icons::SETTINGS,
-                28.0,
-                64,
+                fab_ico,
+                fab_sz,
                 t(lang, "TabOtherTip"),
                 Message::OpenSettings(SettingsTab::General),
                 pal,
             ),
         ]
-        .spacing(14)
+        .spacing(16)
         .align_x(Alignment::End),
     )
     .height(Length::Fill)
@@ -400,13 +406,13 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
     };
     let badge = container(
         row![
-            svg_icon(badge_icon, 13.0, badge_fg),
-            text(badge_text).size(11.5).color(badge_fg),
+            svg_icon(badge_icon, 16.0, badge_fg),
+            text(badge_text).size(14.5).color(badge_fg),
         ]
-        .spacing(6)
+        .spacing(7)
         .align_y(Alignment::Center),
     )
-    .padding([6, 12])
+    .padding([8, 14])
     .style(move |_| container::Style {
         background: Some(Background::Color(if is_game {
             pal.accent_soft
@@ -433,10 +439,10 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
         || !item.paths.is_empty()
         || !item.registry_keys.is_empty();
 
-    let display_name = truncate_ellipsis(&item.name, 48);
+    let display_name = truncate_ellipsis(&item.name, if props.win_width < 1060.0 { 26 } else { 48 });
 
-    let mut title_row = row![text(display_name).size(17.5).color(pal.text)]
-        .spacing(8)
+    let mut title_row = row![text(display_name).size(21.0).color(pal.text)]
+        .spacing(10)
         .align_y(Alignment::Center);
 
     if has_details {
@@ -452,14 +458,14 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
         };
         let expand_btn = tooltip(
             button(
-                container(svg_icon(chevron_svg, 11.0, pal.muted_text))
+                container(svg_icon(chevron_svg, 14.0, pal.muted_text))
                     .width(Length::Fill)
                     .height(Length::Fill)
                     .center_x(Length::Fill)
                     .center_y(Length::Fill),
             )
-            .width(26)
-            .height(26)
+            .width(32)
+            .height(32)
             .padding(0)
             .style(move |_, status| {
                 let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -472,14 +478,14 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
                     border: Border {
                         color: if hovered { pal.accent } else { Color::TRANSPARENT },
                         width: if hovered { 1.5 } else { 0.0 },
-                        radius: 13.0.into(),
+                        radius: 16.0.into(),
                     },
                     ..Default::default()
                 }
             })
             .on_press(Message::ToggleCardExpand(id_exp)),
-            container(text(tip).size(11.5).color(pal.text))
-                .padding([5, 10])
+            container(text(tip).size(14.5).color(pal.text))
+                .padding([7, 12])
                 .style(card_style(pal, 10.0)),
             tooltip::Position::Top,
         );
@@ -520,45 +526,46 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
     let header_row = row![
         checkbox("", item.enabled)
             .on_toggle(move |v| Message::ToggleItemEnabled(id_chk.clone(), v))
+            .size(22)
             .style(crate::theme::chk_style(pal)),
         badge,
         info_col,
         actions,
     ]
-    .spacing(14)
+    .spacing(16)
     .align_y(Alignment::Center);
 
-    let mut card_col = column![header_row].spacing(10);
+    let mut card_col = column![header_row].spacing(12);
 
     if is_expanded {
-        let mut details_col = column![].spacing(4);
+        let mut details_col = column![].spacing(6);
         let last_info = match (&item.last_backup, item.last_size) {
             (Some(ts), sz) if sz > 0 => format!("{} • {ts}", format_bytes(sz)),
             (Some(ts), _) => ts.clone(),
             _ => t(lang, "NeverBackedUp").to_string(),
         };
-        details_col = details_col.push(text(last_info).size(11.5).color(pal.muted_text));
+        details_col = details_col.push(text(last_info).size(15.0).color(pal.muted_text));
 
         if let Some(ref desc) = item.description {
             if !desc.trim().is_empty() {
-                details_col = details_col.push(text(desc).size(12.5).color(pal.subtle_text));
+                details_col = details_col.push(text(desc).size(16.0).color(pal.subtle_text));
             }
         }
 
         if item.paths.is_empty() && !item.registry_keys.is_empty() {
             details_col = details_col.push(
                 text(t(lang, "CardOnlyRegistryNote"))
-                    .size(12)
+                    .size(15.5)
                     .color(pal.muted_text),
             );
         } else if !item.paths.is_empty() {
             let preview = truncate_ellipsis(&item.paths.join("; "), 78);
             details_col = details_col.push(
                 row![
-                    svg_icon(icons::FOLDER, 13.0, pal.accent_light),
-                    text(preview).size(12).color(pal.accent_light),
+                    svg_icon(icons::FOLDER, 16.0, pal.accent_light),
+                    text(preview).size(15.5).color(pal.accent_light),
                 ]
-                .spacing(6)
+                .spacing(8)
                 .align_y(Alignment::Center),
             );
         }
@@ -567,27 +574,27 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
             let preview = truncate_ellipsis(&item.registry_keys.join("; "), 78);
             details_col = details_col.push(
                 row![
-                    svg_icon(icons::KEY, 13.0, pal.muted_text),
-                    text(preview).size(12).color(pal.muted_text),
+                    svg_icon(icons::KEY, 16.0, pal.muted_text),
+                    text(preview).size(15.5).color(pal.muted_text),
                 ]
-                .spacing(6)
+                .spacing(8)
                 .align_y(Alignment::Center),
             );
         }
 
         card_col = card_col.push(
             container(details_col).padding(Padding {
-                top: 2.0,
+                top: 4.0,
                 right: 0.0,
                 bottom: 0.0,
-                left: 34.0,
+                left: 38.0,
             }),
         );
     }
 
     container(card_col)
         .width(Length::Fill)
-        .padding([18, 22])
+        .padding([22, 26])
         .style(card_style(pal, 18.0))
         .into()
 }
