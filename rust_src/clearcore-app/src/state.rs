@@ -101,6 +101,7 @@ pub enum Message {
     NoOp,
     TickBackground,
     TickSpinner,
+    TickSocialShimmer(f32),
     WindowResized(f32, f32),
     WindowMaximizedState(bool),
     FileDropped(PathBuf),

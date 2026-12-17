@@ -2,44 +2,141 @@ use std::sync::OnceLock;
 
 use clearcore_core::i18n::{t, Language};
 use clearcore_core::models::{display_store_name, AppConfig, STORE_DISPLAY_OPTIONS};
+use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path};
 use iced::widget::image::Handle;
 use iced::widget::{
     button, checkbox, column, container, horizontal_space, image, mouse_area, opaque, pick_list,
     row, scrollable, slider, stack, text, text_input, tooltip, vertical_space,
 };
-use iced::{Alignment, Background, Border, Color, ContentFit, Element, Length, Padding};
+use iced::{mouse, Alignment, Background, Border, Color, ContentFit, Element, Length, Padding, Point, Rectangle, Size, Theme};
 
 use crate::icons::{self, svg_icon};
 use crate::state::{CloudStoreKind, ColorField, Message, PromptTarget, SettingsTab};
 use crate::theme::{
     card_style, chk_style, input_style, modal_style, parse_hex_color,
     pick_menu_style, pick_style, relative_luminance, scroll_style, secondary_button_style,
-    segmented_btn_style, sidebar_nav_style, sidebar_style, sld_style, ThemePalette,
-    THEME_PRESETS,
+    segmented_btn_style, sidebar_nav_style, sidebar_style, sld_style, vertical_scrollbar,
+    ThemePalette, THEME_PRESETS,
 };
 
 const TELEGRAM_ICON_BYTES: &[u8] = include_bytes!("../../assets/telegram.png");
 const GITHUB_ICON_BYTES: &[u8] = include_bytes!("../../assets/github.png");
 
-fn decode_png_handle(bytes: &[u8]) -> Handle {
-    match ::image::load_from_memory(bytes) {
-        Ok(dyn_img) => {
-            let rgba = dyn_img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            Handle::from_rgba(w, h, rgba.into_raw())
+#[derive(Clone)]
+struct SocialIconAsset {
+    handle: Handle,
+    mask_32: Vec<u8>,
+}
+
+fn decode_png_asset(bytes: &[u8]) -> SocialIconAsset {
+    let Ok(dyn_img) = ::image::load_from_memory(bytes) else {
+        return SocialIconAsset {
+            handle: Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
+            mask_32: vec![0; 32 * 32],
+        };
+    };
+    let rgba = dyn_img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return SocialIconAsset {
+            handle: Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
+            mask_32: vec![0; 32 * 32],
+        };
+    }
+
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (w, h, 0u32, 0u32);
+    for (x, y, px) in rgba.enumerate_pixels() {
+        if px[3] > 8 {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
         }
-        Err(_) => Handle::from_rgba(1, 1, vec![0, 0, 0, 0]),
+    }
+
+    let cropped = if max_x >= min_x && max_y >= min_y {
+        let bw = max_x - min_x + 1;
+        let bh = max_y - min_y + 1;
+        let side = bw.max(bh);
+        let pad = ((side as f32) * 0.04).round() as u32;
+        let target_side = (side + pad * 2).min(w.max(h));
+        let cx = min_x + bw / 2;
+        let cy = min_y + bh / 2;
+        let mut square = ::image::RgbaImage::new(target_side, target_side);
+        let half = target_side / 2;
+        let ox = cx.saturating_sub(half);
+        let oy = cy.saturating_sub(half);
+        for sy in 0..target_side {
+            for sx in 0..target_side {
+                let ix = ox + sx;
+                let iy = oy + sy;
+                if ix < w && iy < h {
+                    square.put_pixel(sx, sy, *rgba.get_pixel(ix, iy));
+                }
+            }
+        }
+        square
+    } else {
+        rgba
+    };
+
+    // Premultiply alpha before Lanczos3 downscale to keep edges smooth without dark/white fringes
+    let mut premul = cropped;
+    for px in premul.pixels_mut() {
+        let a = u16::from(px[3]);
+        if a == 0 {
+            px[0] = 0;
+            px[1] = 0;
+            px[2] = 0;
+        } else {
+            px[0] = ((u16::from(px[0]) * a + 127) / 255) as u8;
+            px[1] = ((u16::from(px[1]) * a + 127) / 255) as u8;
+            px[2] = ((u16::from(px[2]) * a + 127) / 255) as u8;
+        }
+    }
+
+    let mut resized = ::image::imageops::resize(
+        &premul,
+        96,
+        96,
+        ::image::imageops::FilterType::Lanczos3,
+    );
+    for px in resized.pixels_mut() {
+        let a = u16::from(px[3]);
+        for ch in &mut px.0[..3] {
+            *ch = (u16::from(*ch) * 255 + a / 2)
+                .checked_div(a)
+                .map_or(0, |v| v.min(255) as u8);
+        }
+    }
+
+    let mut mask_32 = vec![0u8; 32 * 32];
+    for gy in 0..32u32 {
+        for gx in 0..32u32 {
+            let mut sum = 0u32;
+            for dy in 0..3u32 {
+                for dx in 0..3u32 {
+                    sum += u32::from(resized.get_pixel(gx * 3 + dx, gy * 3 + dy)[3]);
+                }
+            }
+            mask_32[(gy * 32 + gx) as usize] = (sum / 9) as u8;
+        }
+    }
+
+    SocialIconAsset {
+        handle: Handle::from_rgba(96, 96, resized.into_raw()),
+        mask_32,
     }
 }
 
-fn telegram_icon_handle() -> Handle {
-    static HANDLE: OnceLock<Handle> = OnceLock::new();
-    HANDLE.get_or_init(|| decode_png_handle(TELEGRAM_ICON_BYTES)).clone()
+fn telegram_icon_asset() -> &'static SocialIconAsset {
+    static ASSET: OnceLock<SocialIconAsset> = OnceLock::new();
+    ASSET.get_or_init(|| decode_png_asset(TELEGRAM_ICON_BYTES))
 }
 
-fn github_icon_handle() -> Handle {
-    static HANDLE: OnceLock<Handle> = OnceLock::new();
-    HANDLE.get_or_init(|| decode_png_handle(GITHUB_ICON_BYTES)).clone()
+fn github_icon_asset() -> &'static SocialIconAsset {
+    static ASSET: OnceLock<SocialIconAsset> = OnceLock::new();
+    ASSET.get_or_init(|| decode_png_asset(GITHUB_ICON_BYTES))
 }
 
 pub struct SettingsViewProps<'a> {
@@ -55,6 +152,137 @@ pub struct SettingsViewProps<'a> {
     pub win_width: f32,
     pub wp_handle: Option<&'a Handle>,
     pub theme_dropdown_open: bool,
+    pub social_shimmer_t: f32,
+}
+
+struct SocialShimmerProgram {
+    t: f32,
+    tip: (f32, f32),
+    ico_sz: f32,
+    mask_32: &'static [u8],
+}
+
+impl canvas::Program<Message> for SocialShimmerProgram {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        if self.t < 0.0 || self.t > 1.30 {
+            return Vec::new();
+        }
+        let mut frame = Frame::new(renderer, bounds.size());
+        let margin = (bounds.width - self.ico_sz) * 0.5;
+        let cell = self.ico_sz / 32.0;
+
+        // Phase 1: Pure-white parallel diagonal wave masked strictly to the icon silhouette (0.0 .. 0.78s)
+        if self.t <= 0.78 {
+            let u = (self.t / 0.78).clamp(0.0, 1.0);
+            let e = u * u * (3.0 - 2.0 * u);
+            let band_pos = -0.28 + e * 1.56;
+            let half_w = 0.20_f32;
+
+            for gy in 0..32usize {
+                for gx in 0..32usize {
+                    let a = self.mask_32[gy * 32 + gx];
+                    if a < 10 {
+                        continue;
+                    }
+                    let ux = (gx as f32 + 0.5) / 32.0;
+                    let uy = (gy as f32 + 0.5) / 32.0;
+                    let d = 0.65 * ux + 0.35 * (1.0 - uy);
+                    let dist = (d - band_pos).abs();
+                    if dist < half_w {
+                        let w_bell = 0.5 * (1.0 + (std::f32::consts::PI * dist / half_w).cos());
+                        let alpha = 0.58 * w_bell * w_bell * (f32::from(a) / 255.0);
+                        frame.fill(
+                            &Path::rectangle(
+                                Point::new(margin + (gx as f32) * cell, margin + (gy as f32) * cell),
+                                Size::new(cell + 0.5, cell + 0.5),
+                            ),
+                            Color::from_rgba(1.0, 1.0, 1.0, alpha),
+                        );
+                    }
+                }
+            }
+        }
+
+        // Phase 2: Crisp pure-white 4-point sparkle at the exact tip (0.58 .. 1.28s)
+        if self.t >= 0.58 && self.t <= 1.28 {
+            let s = ((self.t - 0.58) / 0.70).clamp(0.0, 1.0);
+            let env = (std::f32::consts::PI * s).sin().powf(0.85);
+            let tx = margin + self.tip.0 * self.ico_sz;
+            let ty = margin + self.tip.1 * self.ico_sz;
+
+            frame.fill(
+                &Path::circle(Point::new(tx, ty), 6.5 * env),
+                Color::from_rgba(1.0, 1.0, 1.0, 0.22 * env),
+            );
+
+            let rot = 0.20 * s;
+            let outer = 9.5 * env;
+            let inner = 1.4 * env;
+            let star = Path::new(|b| {
+                for k in 0..8 {
+                    let ang = rot + (k as f32) * std::f32::consts::FRAC_PI_4;
+                    let r = if k % 2 == 0 { outer } else { inner };
+                    let pt = Point::new(tx + ang.cos() * r, ty + ang.sin() * r);
+                    if k == 0 {
+                        b.move_to(pt);
+                    } else {
+                        b.line_to(pt);
+                    }
+                }
+                b.close();
+            });
+            frame.fill(&star, Color::from_rgba(1.0, 1.0, 1.0, 0.96 * env));
+
+            frame.fill(
+                &Path::circle(Point::new(tx, ty), 1.8 * env),
+                Color::from_rgba(1.0, 1.0, 1.0, env),
+            );
+        }
+
+        vec![frame.into_geometry()]
+    }
+}
+
+fn social_icon_with_shimmer<'a>(
+    asset: &'static SocialIconAsset,
+    btn_sz: u16,
+    ico_sz: u16,
+    t: f32,
+    tip: (f32, f32),
+) -> Element<'a, Message> {
+    let img = container(
+        image(asset.handle.clone())
+            .width(ico_sz)
+            .height(ico_sz)
+            .content_fit(ContentFit::Contain),
+    )
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .center_x(Length::Fill)
+    .center_y(Length::Fill);
+
+    let shimmer = Canvas::new(SocialShimmerProgram {
+        t,
+        tip,
+        ico_sz: f32::from(ico_sz),
+        mask_32: &asset.mask_32,
+    })
+    .width(Length::Fixed(f32::from(btn_sz)))
+    .height(Length::Fixed(f32::from(btn_sz)));
+
+    stack![img, shimmer]
+        .width(Length::Fixed(f32::from(btn_sz)))
+        .height(Length::Fixed(f32::from(btn_sz)))
+        .into()
 }
 
 fn truncate_middle(s: &str, max_chars: usize) -> String {
@@ -366,36 +594,27 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
     .style(sidebar_nav_style(pal, app_active))
     .on_press(Message::SwitchSettingsTab(SettingsTab::Appearance));
 
-    // Telegram & GitHub icons live at bottom of Settings Sidebar (matching _source/)
-    let social_btn_sz: u16 = if narrow { 56 } else { 64 };
-    let social_ico_sz: u16 = if narrow { 46 } else { 54 };
+    // Telegram & GitHub icons live at bottom of Settings Sidebar (matching main menu FAB size, no circle border)
+    let social_btn_sz: u16 = if narrow { 62 } else { 72 };
+    let social_ico_sz: u16 = if narrow { 52 } else { 60 };
+    let tg_t = props.social_shimmer_t;
+    let gh_t = (props.social_shimmer_t + 7.0 - 0.28) % 7.0;
 
     let tg_btn = tooltip(
-        button(
-            container(image(telegram_icon_handle()).width(social_ico_sz).height(social_ico_sz))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill),
-        )
+        button(social_icon_with_shimmer(
+            telegram_icon_asset(),
+            social_btn_sz,
+            social_ico_sz,
+            tg_t,
+            (0.949, 0.154),
+        ))
         .width(social_btn_sz)
         .height(social_btn_sz)
         .padding(0)
-        .style(move |_, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: Some(Background::Color(if hovered {
-                    pal.hover
-                } else {
-                    Color::TRANSPARENT
-                })),
-                border: Border {
-                    color: if hovered { pal.accent_border } else { Color::TRANSPARENT },
-                    width: if hovered { 1.2 } else { 0.0 },
-                    radius: 16.0.into(),
-                },
-                ..Default::default()
-            }
+        .style(|_, _| button::Style {
+            background: None,
+            border: Border::default(),
+            ..Default::default()
         })
         .on_press(Message::OpenUrl("https://t.me/clear_hub".to_string())),
         container(text(t(lang, "BtnTelegramTip")).size(14.5).color(pal.text))
@@ -405,31 +624,20 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
     );
 
     let gh_btn = tooltip(
-        button(
-            container(image(github_icon_handle()).width(social_ico_sz).height(social_ico_sz))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .center_x(Length::Fill)
-                .center_y(Length::Fill),
-        )
+        button(social_icon_with_shimmer(
+            github_icon_asset(),
+            social_btn_sz,
+            social_ico_sz,
+            gh_t,
+            (0.819, 0.040),
+        ))
         .width(social_btn_sz)
         .height(social_btn_sz)
         .padding(0)
-        .style(move |_, status| {
-            let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: Some(Background::Color(if hovered {
-                    pal.hover
-                } else {
-                    Color::TRANSPARENT
-                })),
-                border: Border {
-                    color: if hovered { pal.accent_border } else { Color::TRANSPARENT },
-                    width: if hovered { 1.2 } else { 0.0 },
-                    radius: 16.0.into(),
-                },
-                ..Default::default()
-            }
+        .style(|_, _| button::Style {
+            background: None,
+            border: Border::default(),
+            ..Default::default()
         })
         .on_press(Message::OpenUrl("https://github.com/CClearHub".to_string())),
         container(text(t(lang, "BtnGitHubTip")).size(14.5).color(pal.text))
@@ -519,12 +727,7 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
             bottom: 28.0,
             left: 2.0,
         }))
-        .direction(scrollable::Direction::Vertical(
-            scrollable::Scrollbar::new()
-                .width(6)
-                .scroller_width(6)
-                .spacing(8),
-        ))
+        .direction(vertical_scrollbar())
         .style(scroll_style(pal))
         .width(Length::Fill)
         .height(Length::Fill),
@@ -1636,12 +1839,7 @@ fn build_appearance_tab<'a>(props: &SettingsViewProps<'a>) -> Element<'a, Messag
 
         let dd_box = container(
             scrollable(dd_col)
-                .direction(scrollable::Direction::Vertical(
-                    scrollable::Scrollbar::new()
-                        .width(6)
-                        .scroller_width(6)
-                        .spacing(6),
-                ))
+                .direction(vertical_scrollbar())
                 .style(scroll_style(pal))
                 .height(Length::Shrink),
         )

@@ -11,7 +11,7 @@ use crate::icons::{self, svg_icon};
 use crate::state::{format_bytes, FilterTab, Message, SettingsTab};
 use crate::theme::{
     card_style, dark_fab_style, pill_button_style, scroll_style, secondary_button_style,
-    ThemePalette,
+    vertical_scrollbar, ThemePalette,
 };
 
 pub struct MainViewProps<'a> {
@@ -93,6 +93,7 @@ fn card_action_btn<'a>(
     pal: ThemePalette,
     is_accent: bool,
     is_danger: bool,
+    compact_btn: bool,
 ) -> Element<'a, Message> {
     let icon_color = if is_danger {
         pal.subtle_text
@@ -101,16 +102,21 @@ fn card_action_btn<'a>(
     } else {
         pal.text
     };
+    let (bw, bh, icon_sz) = if compact_btn {
+        (42, 40, 18.0)
+    } else {
+        (48, 46, 20.0)
+    };
 
     let btn = button(
-        container(svg_icon(icon_bytes, 20.0, icon_color))
+        container(svg_icon(icon_bytes, icon_sz, icon_color))
             .width(Length::Fill)
             .height(Length::Fill)
             .center_x(Length::Fill)
             .center_y(Length::Fill),
     )
-    .width(48)
-    .height(46)
+    .width(bw)
+    .height(bh)
     .padding(0);
 
     let styled = if is_danger {
@@ -251,6 +257,8 @@ pub fn view_main<'a>(props: MainViewProps<'a>) -> Element<'a, Message> {
     visible_items
         .sort_by(|a, b| compare_display_names(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
 
+    let two_cols = props.win_width >= 1340.0;
+
     let cards_body: Element<'_, Message> = if props.cfg.items.is_empty() {
         container(
             column![
@@ -283,25 +291,49 @@ pub fn view_main<'a>(props: MainViewProps<'a>) -> Element<'a, Message> {
         .center_x(Length::Fill)
         .style(card_style(pal, 18.0))
         .into()
+    } else if two_cols && visible_items.len() > 1 {
+        let mut left_col = column![].spacing(14).width(Length::Fill);
+        let mut right_col = column![].spacing(14).width(Length::Fill);
+        for (idx, item) in visible_items.into_iter().enumerate() {
+            let card = build_item_card(item, &props, true);
+            if idx % 2 == 0 {
+                left_col = left_col.push(card);
+            } else {
+                right_col = right_col.push(card);
+            }
+        }
+        row![left_col, right_col]
+            .spacing(14)
+            .width(Length::Fill)
+            .into()
     } else {
         let mut cards_col = column![].spacing(14).width(Length::Fill);
         for item in visible_items {
-            cards_col = cards_col.push(build_item_card(item, &props));
+            cards_col = cards_col.push(build_item_card(item, &props, false));
         }
         cards_col.into()
     };
 
-    // Strict centered column width (widened to 1020px max, adapts cleanly to 900px)
-    let center_w = (props.win_width - if compact { 188.0 } else { 220.0 }).clamp(480.0, 1020.0);
+    // Centered column width: widened for 2-column grid on wide screens, leaving comfortable side margins
+    let max_center = if two_cols { 1420.0 } else { 1020.0 };
+    let side_reserve = if compact {
+        188.0
+    } else if two_cols {
+        260.0
+    } else {
+        220.0
+    };
+    let center_w = (props.win_width - side_reserve).clamp(480.0, max_center);
 
     let center_col = column![
         action_bar,
         scrollable(container(cards_body).padding(Padding {
             top: 0.0,
-            right: 6.0,
+            right: 12.0,
             bottom: 24.0,
             left: 0.0,
         }))
+        .direction(vertical_scrollbar())
         .style(scroll_style(pal))
         .height(Length::Fill)
         .width(Length::Fill),
@@ -385,7 +417,11 @@ pub fn view_main<'a>(props: MainViewProps<'a>) -> Element<'a, Message> {
         .into()
 }
 
-fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Element<'a, Message> {
+fn build_item_card<'a>(
+    item: &'a BackupItem,
+    props: &MainViewProps<'a>,
+    two_cols: bool,
+) -> Element<'a, Message> {
     let pal = props.pal;
     let lang = props.lang;
     let is_expanded = props.expanded_cards.contains(&item.id);
@@ -412,7 +448,7 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
         .spacing(7)
         .align_y(Alignment::Center),
     )
-    .padding([8, 14])
+    .padding(if two_cols { [6, 10] } else { [8, 14] })
     .style(move |_| container::Style {
         background: Some(Background::Color(if is_game {
             pal.accent_soft
@@ -439,9 +475,18 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
         || !item.paths.is_empty()
         || !item.registry_keys.is_empty();
 
-    let display_name = truncate_ellipsis(&item.name, if props.win_width < 1060.0 { 26 } else { 48 });
+    let max_chars = if two_cols {
+        24
+    } else if props.win_width < 1060.0 {
+        26
+    } else {
+        48
+    };
+    let display_name = truncate_ellipsis(&item.name, max_chars);
 
-    let mut title_row = row![text(display_name).size(21.0).color(pal.text)]
+    let mut title_row = row![text(display_name)
+        .size(if two_cols { 18.5 } else { 21.0 })
+        .color(pal.text)]
         .spacing(10)
         .align_y(Alignment::Center);
 
@@ -501,7 +546,8 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
             Message::OpenBackupDir(item.id.clone()),
             pal,
             true,
-            false
+            false,
+            two_cols
         ),
         card_action_btn(
             icons::FOLDER_OPEN,
@@ -509,7 +555,8 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
             Message::OpenLiveDir(item.id.clone()),
             pal,
             false,
-            false
+            false,
+            two_cols
         ),
         card_action_btn(
             icons::TRASH,
@@ -517,10 +564,11 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
             Message::DeleteItemRequested(item.id.clone()),
             pal,
             false,
-            true
+            true,
+            two_cols
         ),
     ]
-    .spacing(10)
+    .spacing(if two_cols { 8 } else { 10 })
     .align_y(Alignment::Center);
 
     let header_row = row![
@@ -532,7 +580,7 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
         info_col,
         actions,
     ]
-    .spacing(16)
+    .spacing(if two_cols { 10 } else { 16 })
     .align_y(Alignment::Center);
 
     let mut card_col = column![header_row].spacing(12);
@@ -594,7 +642,7 @@ fn build_item_card<'a>(item: &'a BackupItem, props: &MainViewProps<'a>) -> Eleme
 
     container(card_col)
         .width(Length::Fill)
-        .padding([22, 26])
+        .padding(if two_cols { [16, 18] } else { [22, 26] })
         .style(card_style(pal, 18.0))
         .into()
 }

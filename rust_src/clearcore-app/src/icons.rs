@@ -43,7 +43,7 @@ pub const WARNING: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox=
 
 pub const CHECK_CIRCLE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#FFFFFF" d="M12,2 C6.48,2 2,6.48 2,12 C2,17.52 6.48,22 12,22 C17.52,22 22,17.52 22,12 C22,6.48 17.52,2 12,2 Z M10,17 L5,12 L6.41,10.59 L10,14.17 L17.59,6.58 L19,8 L10,17 Z"/></svg>"##;
 
-pub const DOWNLOAD: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" d="M12,3 L12,15 M7,10 L12,15 L17,10 M5,19 L19,19"/></svg>"##;
+pub const DOWNLOAD: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="M12,3.5 V14.5 M7.5,10.5 L12,15 L16.5,10.5 M4,15.5 V18 C4,19.1 4.9,20 6,20 H18 C19.1,20 20,19.1 20,18 V15.5"/></svg>"##;
 
 pub const SUN: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2" fill="#FFFFFF"/><path fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" d="M12,2.5 V5 M12,19 V21.5 M2.5,12 H5 M19,12 H21.5 M5.3,5.3 L7.1,7.1 M16.9,16.9 L18.7,18.7 M18.7,5.3 L16.9,7.1 M7.1,16.9 L5.3,18.7"/></svg>"##;
 

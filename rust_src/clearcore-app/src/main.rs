@@ -119,6 +119,7 @@ struct ClearCoreApp {
     status_text: String,
     is_busy: bool,
     spinner_phase: f32,
+    social_shimmer_t: f32,
     pending_update: Option<AppUpdateInfo>,
 
     rclone_found_path: Option<String>,
@@ -192,6 +193,7 @@ impl ClearCoreApp {
             status_text,
             is_busy: false,
             spinner_phase: 0.0,
+            social_shimmer_t: 0.0,
             pending_update: None,
             rclone_found_path: None,
             rclone_version: None,
@@ -259,6 +261,14 @@ impl ClearCoreApp {
                     .overlay_stack
                     .iter()
                     .any(|ov| matches!(ov, Overlay::Scanner { scanning: true, .. })))
+    }
+
+    fn settings_open_and_visible(&self) -> bool {
+        !self.window_minimized
+            && self
+                .overlay_stack
+                .iter()
+                .any(|ov| matches!(ov, Overlay::Settings))
     }
 
     fn is_opaque_wallpaper_active(&self) -> bool {
@@ -371,6 +381,13 @@ impl ClearCoreApp {
             Message::TickSpinner => {
                 if self.spinner_active() {
                     self.spinner_phase = (self.spinner_phase + 0.15) % std::f32::consts::TAU;
+                }
+                Task::none()
+            }
+
+            Message::TickSocialShimmer(dt) => {
+                if self.settings_open_and_visible() {
+                    self.social_shimmer_t = (self.social_shimmer_t + dt) % 7.0;
                 }
                 Task::none()
             }
@@ -652,6 +669,7 @@ impl ClearCoreApp {
 
             Message::OpenSettings(tab) => {
                 self.settings_tab = tab;
+                self.social_shimmer_t = 0.0;
                 self.overlay_stack.clear();
                 self.overlay_stack.push(Overlay::Settings);
                 self.spawn_rclone_probe()
@@ -2119,6 +2137,19 @@ impl ClearCoreApp {
         if self.spinner_active() {
             subs.push(iced::time::every(Duration::from_millis(24)).map(|_| Message::TickSpinner));
         }
+        if self.settings_open_and_visible() {
+            if self.social_shimmer_t < 1.7 {
+                subs.push(
+                    iced::time::every(Duration::from_millis(20))
+                        .map(|_| Message::TickSocialShimmer(0.020)),
+                );
+            } else {
+                subs.push(
+                    iced::time::every(Duration::from_millis(120))
+                        .map(|_| Message::TickSocialShimmer(0.120)),
+                );
+            }
+        }
 
         Subscription::batch(subs)
     }
@@ -2203,7 +2234,7 @@ impl ClearCoreApp {
             if upd.update_available {
                 caption_right = caption_right.push(
                     button(
-                        container(svg_icon(icons::DOWNLOAD, 13.0, pal.accent_on_text))
+                        container(svg_icon(icons::DOWNLOAD, 15.5, pal.accent_on_text))
                             .width(Length::Fill)
                             .height(Length::Fill)
                             .center_x(Length::Fill)
@@ -2281,6 +2312,7 @@ impl ClearCoreApp {
                         win_width: self.win_size.0,
                         wp_handle: self.wp_handle.as_ref(),
                         theme_dropdown_open: self.theme_dropdown_open,
+                        social_shimmer_t: self.social_shimmer_t,
                     }));
                 }
                 other => {

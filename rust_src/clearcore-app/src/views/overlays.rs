@@ -17,7 +17,7 @@ use crate::state::{format_bytes, ColorField, Message, Overlay, ScannerSelectKind
 use crate::theme::{
     card_style, chk_style, hsv_to_rgb, input_style, modal_style, parse_hex_color,
     pick_menu_style, pick_style, primary_button_style, scroll_style, secondary_button_style,
-    spinner_ring, ThemePalette,
+    spinner_ring, vertical_scrollbar, ThemePalette,
 };
 
 /// Wraps any modal body in a full-screen darkened opaque scrim that blocks background input and closes on outside click (`×` + `Esc` also supported).
@@ -674,10 +674,11 @@ pub fn view_overlay<'a>(
             body_col = body_col.push(
                 scrollable(container(list_col).padding(Padding {
                     top: 6.0,
-                    right: 8.0,
+                    right: 12.0,
                     bottom: 16.0,
                     left: 4.0,
                 }))
+                .direction(vertical_scrollbar())
                 .style(scroll_style(pal))
                 .height(Length::Fixed(restore_list_h))
                 .width(Length::Fill),
@@ -882,10 +883,11 @@ pub fn view_overlay<'a>(
                 };
                 scrollable(container(list_col).padding(Padding {
                     top: 4.0,
-                    right: 8.0,
+                    right: 12.0,
                     bottom: 20.0,
                     left: 4.0,
                 }))
+                .direction(vertical_scrollbar())
                 .style(scroll_style(pal))
                 .height(Length::Fixed(scanner_list_h))
                 .width(Length::Fill)
@@ -1175,10 +1177,11 @@ pub fn view_overlay<'a>(
             };
             let form_scroll = scrollable(container(form_inner).padding(Padding {
                 top: 2.0,
-                right: 10.0,
+                right: 12.0,
                 bottom: 8.0,
                 left: 2.0,
             }))
+            .direction(vertical_scrollbar())
             .style(scroll_style(pal))
             .height(Length::Fixed(add_scroll_h))
             .width(Length::Fill);
@@ -1212,11 +1215,12 @@ pub fn view_overlay<'a>(
                         )
                         .padding(Padding {
                             top: 4.0,
-                            right: 8.0,
+                            right: 12.0,
                             bottom: 12.0,
                             left: 4.0,
                         }),
                     )
+                    .direction(vertical_scrollbar())
                     .style(scroll_style(pal))
                     .height(Length::Shrink)
                 )

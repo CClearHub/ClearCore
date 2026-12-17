@@ -632,7 +632,7 @@ pub fn scroll_style(
                 border: Border {
                     color: Color::TRANSPARENT,
                     width: 0.0,
-                    radius: Radius::from(4.0),
+                    radius: Radius::from(5.0),
                 },
             },
         };
@@ -643,6 +643,15 @@ pub fn scroll_style(
             gap: None,
         }
     }
+}
+
+pub fn vertical_scrollbar() -> scrollable::Direction {
+    scrollable::Direction::Vertical(
+        scrollable::Scrollbar::new()
+            .width(10)
+            .scroller_width(10)
+            .spacing(12),
+    )
 }
 
 pub fn chk_style(pal: ThemePalette) -> impl Fn(&Theme, checkbox::Status) -> checkbox::Style {
