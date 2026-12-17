@@ -292,11 +292,12 @@ pub fn view_main<'a>(props: MainViewProps<'a>) -> Element<'a, Message> {
         .style(card_style(pal, 18.0))
         .into()
     } else if two_cols && visible_items.len() > 1 {
-        let mut left_col = column![].spacing(14).width(Length::Fill);
-        let mut right_col = column![].spacing(14).width(Length::Fill);
+        let half = visible_items.len().div_ceil(2);
+        let mut left_col = column![].spacing(14).width(Length::FillPortion(1));
+        let mut right_col = column![].spacing(14).width(Length::FillPortion(1));
         for (idx, item) in visible_items.into_iter().enumerate() {
             let card = build_item_card(item, &props, true);
-            if idx % 2 == 0 {
+            if idx < half {
                 left_col = left_col.push(card);
             } else {
                 right_col = right_col.push(card);
