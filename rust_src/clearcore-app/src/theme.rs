@@ -2,8 +2,9 @@ use clearcore_core::models::{AppConfig, ThemePresetInfo};
 use clearcore_win::known_folders::is_system_light_theme;
 use iced::border::Radius;
 use iced::overlay::menu;
+use iced::widget::canvas::{self, Canvas, Frame, Geometry, LineCap, Path, Stroke};
 use iced::widget::{button, checkbox, container, pick_list, scrollable, slider, text_input};
-use iced::{Background, Border, Color, Shadow, Theme, Vector};
+use iced::{mouse, Background, Border, Color, Element, Length, Point, Radians, Rectangle, Shadow, Theme, Vector};
 
 pub const THEME_PRESETS: &[ThemePresetInfo] = &[
     ThemePresetInfo { name: "ClearCore Midnight", accent_hex: "#818CF8", background_hex: "#0F1117", text_hex: "#F1F5F9", is_light: false },
@@ -682,6 +683,74 @@ pub fn sld_style(pal: ThemePalette) -> impl Fn(&Theme, slider::Status) -> slider
             border_color: pal.accent_border,
         },
     }
+}
+
+struct SpinnerRing {
+    phase: f32,
+    track: Color,
+    accent: Color,
+    stroke_width: f32,
+}
+
+impl<M> canvas::Program<M> for SpinnerRing {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let center = Point::new(bounds.width * 0.5, bounds.height * 0.5);
+        let radius = (bounds.width.min(bounds.height) * 0.5 - self.stroke_width).max(2.0);
+
+        frame.stroke(
+            &Path::circle(center, radius),
+            Stroke::default()
+                .with_color(self.track)
+                .with_width(self.stroke_width),
+        );
+
+        let arc_path = Path::new(|b| {
+            b.arc(canvas::path::Arc {
+                center,
+                radius,
+                start_angle: Radians(self.phase),
+                end_angle: Radians(self.phase + 2.0),
+            });
+        });
+
+        frame.stroke(
+            &arc_path,
+            Stroke::default()
+                .with_color(self.accent)
+                .with_width(self.stroke_width)
+                .with_line_cap(LineCap::Round),
+        );
+
+        vec![frame.into_geometry()]
+    }
+}
+
+/// Renders a theme-colored animated spinning ring using `canvas` (works on both `wgpu` and `tiny-skia`).
+pub fn spinner_ring<'a, M: 'a>(
+    phase: f32,
+    pal: ThemePalette,
+    size: f32,
+    stroke_width: f32,
+) -> Element<'a, M> {
+    Canvas::new(SpinnerRing {
+        phase,
+        track: pal.track,
+        accent: pal.accent,
+        stroke_width,
+    })
+    .width(Length::Fixed(size))
+    .height(Length::Fixed(size))
+    .into()
 }
 
 #[cfg(test)]

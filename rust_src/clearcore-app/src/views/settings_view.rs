@@ -297,11 +297,12 @@ fn appearance_row<'a>(
     let row_el = row![
         text(label_text)
             .size(if compact { 16.5 } else { 18.5 })
-            .color(pal.text),
-        horizontal_space(),
+            .color(pal.text)
+            .width(Length::Fill),
         right_ctrl,
     ]
     .spacing(if compact { 10 } else { 16 })
+    .width(Length::Fill)
     .align_y(Alignment::Center);
 
     let row_box = container(row_el).width(Length::Fill).padding([16, 4]);
@@ -471,8 +472,10 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
     };
 
     let right_header = row![
-        text(header_title).size(26).color(pal.text),
-        horizontal_space(),
+        text(header_title)
+            .size(26)
+            .color(pal.text)
+            .width(Length::Fill),
         button(
             container(svg_icon(icons::CLOSE, 16.0, pal.muted_text))
                 .width(Length::Fill)
@@ -480,8 +483,8 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
                 .center_x(Length::Fill)
                 .center_y(Length::Fill),
         )
-        .width(38)
-        .height(38)
+        .width(Length::Fixed(38.0))
+        .height(Length::Fixed(38.0))
         .padding(0)
         .style(move |_, status| {
             let bg = match status {
@@ -499,6 +502,8 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
         })
         .on_press(Message::CloseOverlay),
     ]
+    .spacing(12)
+    .width(Length::Fill)
     .align_y(Alignment::Center);
 
     let scroll_body: Element<'_, Message> = match props.active_tab {

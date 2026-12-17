@@ -4,8 +4,8 @@ use clearcore_core::i18n::{t, Language};
 use clearcore_core::models::{compare_display_names, AppConfig, BackupItem};
 use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path, Stroke};
 use iced::widget::{
-    button, checkbox, column, container, horizontal_space, mouse_area, opaque, pick_list,
-    progress_bar, row, scrollable, text, text_input,
+    button, checkbox, column, container, horizontal_space, mouse_area, opaque, pick_list, row,
+    scrollable, text, text_input,
 };
 use iced::{
     mouse, Alignment, Background, Border, Color, Element, Length, Padding, Point, Rectangle, Size,
@@ -17,7 +17,7 @@ use crate::state::{format_bytes, ColorField, Message, Overlay, ScannerSelectKind
 use crate::theme::{
     card_style, chk_style, hsv_to_rgb, input_style, modal_style, parse_hex_color,
     pick_menu_style, pick_style, primary_button_style, scroll_style, secondary_button_style,
-    ThemePalette,
+    spinner_ring, ThemePalette,
 };
 
 /// Wraps any modal body in a full-screen darkened opaque scrim that blocks background input and closes on outside click (`×` + `Esc` also supported).
@@ -39,6 +39,7 @@ pub fn modal_shell<'a>(
         }
     }
 
+    let close_sz = if small { 32.0 } else { 38.0 };
     let close_btn = button(
         container(svg_icon(icons::CLOSE, 17.0, pal.text))
             .width(Length::Fill)
@@ -46,13 +47,16 @@ pub fn modal_shell<'a>(
             .center_x(Length::Fill)
             .center_y(Length::Fill),
     )
-    .width(if small { 32 } else { 38 })
-    .height(if small { 32 } else { 38 })
+    .width(Length::Fixed(close_sz))
+    .height(Length::Fixed(close_sz))
     .padding(0)
     .style(secondary_button_style(pal, 12.0))
     .on_press(Message::CloseOverlay);
 
-    let header = row![title_col, horizontal_space(), close_btn].align_y(Alignment::Center);
+    let header = row![title_col.width(Length::Fill), close_btn]
+        .spacing(12)
+        .width(Length::Fill)
+        .align_y(Alignment::Start);
 
     let clamped_w = max_w.min((win_size.0 - 40.0).max(320.0));
     let clamped_h = (win_size.1 - 62.0).max(360.0);
@@ -348,12 +352,14 @@ impl canvas::Program<Message> for HueBarCanvas {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn view_overlay<'a>(
     overlay: &'a Overlay,
     cfg: &'a AppConfig,
     lang: Language,
     pal: ThemePalette,
     is_busy: bool,
+    spinner_phase: f32,
     win_size: (f32, f32),
     expanded: &'a HashSet<String>,
 ) -> Option<Element<'a, Message>> {
@@ -782,7 +788,7 @@ pub fn view_overlay<'a>(
                         })
                         .size(18)
                         .color(pal.text),
-                        progress_bar(0.0..=100.0, 60.0),
+                        spinner_ring(spinner_phase, pal, 40.0, 4.0),
                     ]
                     .spacing(14)
                     .align_x(Alignment::Center),
@@ -842,7 +848,7 @@ pub fn view_overlay<'a>(
                             .on_toggle(move |v| Message::ToggleScannedGame(gid.clone(), v))
                             .size(chk_sz)
                             .style(chk_style(pal)),
-                        info_col,
+                        info_col.width(Length::Fill),
                     ]
                     .spacing(if compact { 8 } else { 12 })
                     .align_y(Alignment::Center);
@@ -929,8 +935,8 @@ pub fn view_overlay<'a>(
         Overlay::AddProgram {
             name,
             is_game,
-            paths_raw,
-            registry_raw,
+            paths,
+            registry_keys,
             description,
             status_msg,
         } => {
@@ -950,6 +956,8 @@ pub fn view_overlay<'a>(
                 } else {
                     (16.0, 16.5, [10, 14], 16.0, [10, 16], 14)
                 };
+            let row_btn_sz = if compact { 32.0 } else { 38.0 };
+            let add_btn_sz = if compact { 28.0 } else { 32.0 };
             let drop_card = container(
                 column![
                     text(if is_en {
@@ -1003,6 +1011,92 @@ pub fn view_overlay<'a>(
             .style(pick_style(pal))
             .menu_style(pick_menu_style(pal));
 
+            let mut paths_list_col = column![].spacing(if compact { 6 } else { 8 });
+            for (idx, p_val) in paths.iter().enumerate() {
+                let rm_btn = button(
+                    container(svg_icon(icons::CLOSE, 14.0, pal.subtle_text))
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill),
+                )
+                .width(Length::Fixed(row_btn_sz))
+                .height(Length::Fixed(row_btn_sz))
+                .padding(0)
+                .style(secondary_button_style(pal, 10.0))
+                .on_press(Message::AddProgRemovePathRow(idx));
+
+                paths_list_col = paths_list_col.push(
+                    row![
+                        text_input(r"%APPDATA%\AppName", p_val)
+                            .on_input(move |v| Message::AddProgPathChanged(idx, v))
+                            .size(inp_sz)
+                            .padding(inp_pad)
+                            .width(Length::Fill)
+                            .style(input_style(pal)),
+                        rm_btn,
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                );
+            }
+
+            let add_path_btn = button(
+                container(svg_icon(icons::PLUS, 15.0, pal.text))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            )
+            .width(Length::Fixed(add_btn_sz))
+            .height(Length::Fixed(add_btn_sz))
+            .padding(0)
+            .style(secondary_button_style(pal, 10.0))
+            .on_press(Message::AddProgAddPathRow);
+
+            let mut reg_list_col = column![].spacing(if compact { 6 } else { 8 });
+            for (idx, r_val) in registry_keys.iter().enumerate() {
+                let rm_btn = button(
+                    container(svg_icon(icons::CLOSE, 14.0, pal.subtle_text))
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                        .center_x(Length::Fill)
+                        .center_y(Length::Fill),
+                )
+                .width(Length::Fixed(row_btn_sz))
+                .height(Length::Fixed(row_btn_sz))
+                .padding(0)
+                .style(secondary_button_style(pal, 10.0))
+                .on_press(Message::AddProgRemoveRegistryRow(idx));
+
+                reg_list_col = reg_list_col.push(
+                    row![
+                        text_input(r"HKEY_CURRENT_USER\Software\AppName", r_val)
+                            .on_input(move |v| Message::AddProgRegistryChanged(idx, v))
+                            .size(inp_sz)
+                            .padding(inp_pad)
+                            .width(Length::Fill)
+                            .style(input_style(pal)),
+                        rm_btn,
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                );
+            }
+
+            let add_reg_btn = button(
+                container(svg_icon(icons::PLUS, 15.0, pal.text))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .center_x(Length::Fill)
+                    .center_y(Length::Fill),
+            )
+            .width(Length::Fixed(add_btn_sz))
+            .height(Length::Fixed(add_btn_sz))
+            .padding(0)
+            .style(secondary_button_style(pal, 10.0))
+            .on_press(Message::AddProgAddRegistryRow);
+
             let form = column![
                 drop_card,
                 row![
@@ -1024,25 +1118,31 @@ pub fn view_overlay<'a>(
                 ]
                 .spacing(if compact { 8 } else { 12 }),
                 column![
-                    text(if is_en { "Paths (separated by ;):" } else { "Пути к папкам и файлам (через ;):" })
-                        .size(lbl_sz)
-                        .color(pal.subtle_text),
-                    text_input(r"%APPDATA%\AppName; %DOCUMENTS%\MySave", paths_raw)
-                        .on_input(Message::AddProgPathsChanged)
-                        .size(inp_sz)
-                        .padding(inp_pad)
-                        .style(input_style(pal)),
+                    row![
+                        text(if is_en { "Paths (folders & files):" } else { "Пути к папкам и файлам:" })
+                            .size(lbl_sz)
+                            .color(pal.subtle_text)
+                            .width(Length::Fill),
+                        add_path_btn,
+                    ]
+                    .spacing(8)
+                    .width(Length::Fill)
+                    .align_y(Alignment::Center),
+                    paths_list_col,
                 ]
                 .spacing(if compact { 4 } else { 6 }),
                 column![
-                    text(if is_en { "Registry keys (separated by ;):" } else { "Ветки реестра (через ;):" })
-                        .size(lbl_sz)
-                        .color(pal.subtle_text),
-                    text_input(r"HKEY_CURRENT_USER\Software\AppName", registry_raw)
-                        .on_input(Message::AddProgRegistryChanged)
-                        .size(inp_sz)
-                        .padding(inp_pad)
-                        .style(input_style(pal)),
+                    row![
+                        text(if is_en { "Registry keys:" } else { "Ветки реестра:" })
+                            .size(lbl_sz)
+                            .color(pal.subtle_text)
+                            .width(Length::Fill),
+                        add_reg_btn,
+                    ]
+                    .spacing(8)
+                    .width(Length::Fill)
+                    .align_y(Alignment::Center),
+                    reg_list_col,
                 ]
                 .spacing(if compact { 4 } else { 6 }),
                 column![
@@ -1062,17 +1162,16 @@ pub fn view_overlay<'a>(
             let mut form_inner = column![form].spacing(sp);
             if !status_msg.is_empty() {
                 form_inner = form_inner.push(
-                    container(text(status_msg).size(lbl_sz).color(pal.text))
+                    container(text(status_msg).size(lbl_sz).color(pal.subtle_text))
                         .width(Length::Fill)
-                        .padding(if compact { [7, 10] } else { [12, 14] })
-                        .style(card_style(pal, 10.0)),
+                        .padding([4, 2]),
                 );
             }
 
             let add_scroll_h = if compact {
-                (win_size.1 - 215.0).clamp(150.0, 520.0)
+                (win_size.1 - 195.0).clamp(220.0, 640.0)
             } else {
-                (win_size.1 - 255.0).clamp(200.0, 620.0)
+                (win_size.1 - 220.0).clamp(280.0, 780.0)
             };
             let form_scroll = scrollable(container(form_inner).padding(Padding {
                 top: 2.0,
@@ -1098,7 +1197,7 @@ pub fn view_overlay<'a>(
             .spacing(12);
 
             let col = column![form_scroll, footer].spacing(14);
-            Some(modal_shell(pal, title, None, if wide { 960.0 } else { 720.0 }, win_size, col.into()))
+            Some(modal_shell(pal, title, None, if wide { 1160.0 } else { 920.0 }, win_size, col.into()))
         }
 
         Overlay::Info { title, body } => {

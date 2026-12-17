@@ -202,6 +202,8 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
                 | ".ds_store"
                 | "localsimtexturecache.package"
                 | "localthumbcache.package"
+                | "player.log"
+                | "player-prev.log"
         )
     {
         return true;
@@ -567,6 +569,8 @@ mod tests {
             r"C:\App\obs-browser\WasmTtsEngine\bindings.wasm",
             r"C:\App\img-cache\avatar.bin",
             r"C:\Users\u\Documents\Electronic Arts\The Sims 4\localsimtexturecache.package",
+            r"C:\Users\u\AppData\LocalLow\Studio\Game\Player.log",
+            r"C:\Users\u\AppData\LocalLow\Studio\Game\Player-prev.log",
         ] {
             assert!(is_path_excluded(p, &cfg), "expected excluded: {p}");
         }

@@ -930,6 +930,17 @@ where
                             let Ok(rel) = entry.path().strip_prefix(&sec_src) else {
                                 continue;
                             };
+                            let fn_low = entry.file_name().to_string_lossy().to_lowercase();
+                            let is_meta_or_reg = is_clearcore_meta_file(&fn_low) || fn_low.ends_with(".reg");
+                            if !is_meta_or_reg {
+                                let fake_rel_win = format!(
+                                    "C:\\{}",
+                                    rel.to_string_lossy().replace('/', "\\")
+                                );
+                                if is_path_excluded(&fake_rel_win, cfg) {
+                                    continue;
+                                }
+                            }
                             let entry_name = format!(
                                 "{sec}/{}",
                                 rel.to_string_lossy().replace('\\', "/")
@@ -940,7 +951,6 @@ where
                             let sig = file_signature(&meta_f);
 
                             if is_diff {
-                                let fn_low = entry.file_name().to_string_lossy().to_lowercase();
                                 if is_clearcore_meta_file(&fn_low) {
                                     continue;
                                 }

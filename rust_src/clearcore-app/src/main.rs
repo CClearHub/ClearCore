@@ -43,8 +43,8 @@ use iced::keyboard;
 use iced::mouse;
 use iced::widget::image::Handle;
 use iced::widget::{
-    button, column, container, horizontal_space, image, mouse_area, progress_bar, row, shader,
-    stack, vertical_space,
+    button, column, container, horizontal_space, image, mouse_area, row, shader, stack,
+    vertical_space,
 };
 use iced::{
     window, Alignment, Background, Color, ContentFit, Element, Event, Font, Length, Padding, Size,
@@ -58,8 +58,8 @@ use crate::state::{
     PromptTarget, ScannerSelectKind, SettingsTab,
 };
 use crate::theme::{
-    hsv_to_rgb, parse_hex_color, primary_button_style, rgb_to_hsv, try_parse_hex_color,
-    win_chrome_btn_style, ThemePalette, THEME_PRESETS,
+    hsv_to_rgb, parse_hex_color, primary_button_style, rgb_to_hsv, spinner_ring,
+    try_parse_hex_color, win_chrome_btn_style, ThemePalette, THEME_PRESETS,
 };
 use crate::views::main_view::{view_main, MainViewProps};
 use crate::views::overlays::view_overlay;
@@ -118,7 +118,7 @@ struct ClearCoreApp {
     overlay_stack: Vec<Overlay>,
     status_text: String,
     is_busy: bool,
-    progress_val: f32,
+    spinner_phase: f32,
     pending_update: Option<AppUpdateInfo>,
 
     rclone_found_path: Option<String>,
@@ -191,7 +191,7 @@ impl ClearCoreApp {
             overlay_stack: Vec::new(),
             status_text,
             is_busy: false,
-            progress_val: 0.0,
+            spinner_phase: 0.0,
             pending_update: None,
             rclone_found_path: None,
             rclone_version: None,
@@ -250,6 +250,15 @@ impl ClearCoreApp {
         self.cfg.enable_background_animation
             && !self.window_minimized
             && !self.is_opaque_wallpaper_active()
+    }
+
+    fn spinner_active(&self) -> bool {
+        !self.window_minimized
+            && (self.is_busy
+                || self
+                    .overlay_stack
+                    .iter()
+                    .any(|ov| matches!(ov, Overlay::Scanner { scanning: true, .. })))
     }
 
     fn is_opaque_wallpaper_active(&self) -> bool {
@@ -355,6 +364,13 @@ impl ClearCoreApp {
                 if self.bg_anim_active() {
                     self.bg_state.set_mouse_norm(cursor_norm_in_window(self.hwnd_raw));
                     self.bg_state.tick();
+                }
+                Task::none()
+            }
+
+            Message::TickSpinner => {
+                if self.spinner_active() {
+                    self.spinner_phase = (self.spinner_phase + 0.15) % std::f32::consts::TAU;
                 }
                 Task::none()
             }
@@ -528,7 +544,6 @@ impl ClearCoreApp {
                     }
                     ConfirmAction::ApplyUpdate(url) => {
                         self.is_busy = true;
-                        self.progress_val = 50.0;
                         Task::perform(
                             async move {
                                 tokio::task::spawn_blocking(move || download_and_prepare_update(&url))
@@ -543,7 +558,6 @@ impl ClearCoreApp {
 
             Message::UpdateApplyFinished(res) => {
                 self.is_busy = false;
-                self.progress_val = 0.0;
                 match res {
                     Ok(bat) => {
                         let _ = Command::new("cmd.exe")
@@ -668,7 +682,6 @@ impl ClearCoreApp {
                     return Task::none();
                 }
                 self.is_busy = true;
-                self.progress_val = 15.0;
                 self.status_text = t(self.lang, "StatusBackingUp").to_string();
                 let mut cfg_clone = self.cfg.clone();
                 let app_dir = self.app_dir.clone();
@@ -688,7 +701,6 @@ impl ClearCoreApp {
 
             Message::BackupFinished(res) => {
                 self.is_busy = false;
-                self.progress_val = 0.0;
                 match res {
                     Ok((new_cfg, count, bytes)) => {
                         self.cfg = new_cfg;
@@ -830,7 +842,6 @@ impl ClearCoreApp {
                     return Task::none();
                 }
                 self.is_busy = true;
-                self.progress_val = 25.0;
                 let cfg_clone = self.cfg.clone();
                 let app_dir = self.app_dir.clone();
                 Task::perform(
@@ -848,7 +859,6 @@ impl ClearCoreApp {
 
             Message::RestoreFinished(res) => {
                 self.is_busy = false;
-                self.progress_val = 0.0;
                 self.overlay_stack.pop();
                 match res {
                     Ok(cnt) => {
@@ -970,8 +980,8 @@ impl ClearCoreApp {
                 self.overlay_stack.push(Overlay::AddProgram {
                     name: String::new(),
                     is_game: false,
-                    paths_raw: String::new(),
-                    registry_raw: String::new(),
+                    paths: vec![String::new()],
+                    registry_keys: vec![String::new()],
                     description: String::new(),
                     status_msg: String::new(),
                 });
@@ -999,14 +1009,13 @@ impl ClearCoreApp {
 
             Message::AddProgPickFolder => {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                    if let Some(Overlay::AddProgram { paths_raw, .. }) =
-                        self.overlay_stack.last_mut()
-                    {
+                    if let Some(Overlay::AddProgram { paths, .. }) = self.overlay_stack.last_mut() {
                         let s = dir.to_string_lossy().to_string();
-                        if !paths_raw.trim().is_empty() {
-                            paths_raw.push_str("; ");
+                        if paths.len() == 1 && paths[0].trim().is_empty() {
+                            paths[0] = s;
+                        } else {
+                            paths.push(s);
                         }
-                        paths_raw.push_str(&s);
                     }
                 }
                 Task::none()
@@ -1016,8 +1025,8 @@ impl ClearCoreApp {
                 if let Some(Overlay::AddProgram {
                     name,
                     is_game,
-                    paths_raw,
-                    registry_raw,
+                    paths,
+                    registry_keys,
                     description,
                     status_msg,
                 }) = self.overlay_stack.last_mut()
@@ -1026,8 +1035,16 @@ impl ClearCoreApp {
                         *name = det.suggested_name;
                     }
                     *is_game = det.suggested_type.eq_ignore_ascii_case("Game");
-                    *paths_raw = det.paths.join("; ");
-                    *registry_raw = det.registry_keys.join("; ");
+                    *paths = if det.paths.is_empty() {
+                        vec![String::new()]
+                    } else {
+                        det.paths
+                    };
+                    *registry_keys = if det.registry_keys.is_empty() {
+                        vec![String::new()]
+                    } else {
+                        det.registry_keys
+                    };
                     *description = det.suggested_description;
                     *status_msg = det.status_message;
                 }
@@ -1046,17 +1063,61 @@ impl ClearCoreApp {
                 }
                 Task::none()
             }
-            Message::AddProgPathsChanged(v) => {
-                if let Some(Overlay::AddProgram { paths_raw, .. }) = self.overlay_stack.last_mut() {
-                    *paths_raw = v;
+            Message::AddProgPathChanged(idx, v) => {
+                if let Some(Overlay::AddProgram { paths, .. }) = self.overlay_stack.last_mut() {
+                    if let Some(slot) = paths.get_mut(idx) {
+                        *slot = v;
+                    }
                 }
                 Task::none()
             }
-            Message::AddProgRegistryChanged(v) => {
-                if let Some(Overlay::AddProgram { registry_raw, .. }) =
+            Message::AddProgAddPathRow => {
+                if let Some(Overlay::AddProgram { paths, .. }) = self.overlay_stack.last_mut() {
+                    paths.push(String::new());
+                }
+                Task::none()
+            }
+            Message::AddProgRemovePathRow(idx) => {
+                if let Some(Overlay::AddProgram { paths, .. }) = self.overlay_stack.last_mut() {
+                    if paths.len() <= 1 {
+                        if let Some(first) = paths.first_mut() {
+                            first.clear();
+                        }
+                    } else if idx < paths.len() {
+                        paths.remove(idx);
+                    }
+                }
+                Task::none()
+            }
+            Message::AddProgRegistryChanged(idx, v) => {
+                if let Some(Overlay::AddProgram { registry_keys, .. }) =
                     self.overlay_stack.last_mut()
                 {
-                    *registry_raw = v;
+                    if let Some(slot) = registry_keys.get_mut(idx) {
+                        *slot = v;
+                    }
+                }
+                Task::none()
+            }
+            Message::AddProgAddRegistryRow => {
+                if let Some(Overlay::AddProgram { registry_keys, .. }) =
+                    self.overlay_stack.last_mut()
+                {
+                    registry_keys.push(String::new());
+                }
+                Task::none()
+            }
+            Message::AddProgRemoveRegistryRow(idx) => {
+                if let Some(Overlay::AddProgram { registry_keys, .. }) =
+                    self.overlay_stack.last_mut()
+                {
+                    if registry_keys.len() <= 1 {
+                        if let Some(first) = registry_keys.first_mut() {
+                            first.clear();
+                        }
+                    } else if idx < registry_keys.len() {
+                        registry_keys.remove(idx);
+                    }
                 }
                 Task::none()
             }
@@ -1072,27 +1133,29 @@ impl ClearCoreApp {
                 let valid_entry = if let Some(Overlay::AddProgram {
                     name,
                     is_game,
-                    paths_raw,
-                    registry_raw,
+                    paths,
+                    registry_keys,
                     description,
                     ..
                 }) = self.overlay_stack.last()
                 {
                     let clean_name = name.trim().to_string();
-                    let paths: Vec<String> = paths_raw
-                        .split([';', '\n'])
+                    let collected_paths: Vec<String> = paths
+                        .iter()
+                        .flat_map(|row| row.split([';', '\n']))
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_string)
                         .collect();
-                    let regs: Vec<String> = registry_raw
-                        .split([';', '\n'])
+                    let regs: Vec<String> = registry_keys
+                        .iter()
+                        .flat_map(|row| row.split([';', '\n']))
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_string)
                         .collect();
 
-                    if !clean_name.is_empty() && (!paths.is_empty() || !regs.is_empty()) {
+                    if !clean_name.is_empty() && (!collected_paths.is_empty() || !regs.is_empty()) {
                         Some(BackupItem {
                             name: clean_name,
                             item_type: if *is_game { "Game" } else { "App" }.to_string(),
@@ -1102,7 +1165,7 @@ impl ClearCoreApp {
                             } else {
                                 Some(description.trim().to_string())
                             },
-                            paths,
+                            paths: collected_paths,
                             registry_keys: regs,
                             last_backup: None,
                             last_size: 0,
@@ -1406,7 +1469,6 @@ impl ClearCoreApp {
                     return Task::none();
                 }
                 self.is_busy = true;
-                self.progress_val = 40.0;
                 let mut cfg_clone = self.cfg.clone();
                 let app_dir = self.app_dir.clone();
                 let log_path = self.log_path.clone();
@@ -1427,7 +1489,6 @@ impl ClearCoreApp {
 
             Message::ManifestUpdated(cfg_opt, res) => {
                 self.is_busy = false;
-                self.progress_val = 0.0;
                 match res {
                     Ok(()) => {
                         if let Some(new_cfg) = cfg_opt {
@@ -1514,7 +1575,6 @@ impl ClearCoreApp {
                     return Task::none();
                 }
                 self.is_busy = true;
-                self.progress_val = 50.0;
                 let cfg_clone = self.cfg.clone();
                 let app_dir = self.app_dir.clone();
                 let log_path = self.log_path.clone();
@@ -1533,7 +1593,6 @@ impl ClearCoreApp {
 
             Message::SyncCloudFinished(res) => {
                 self.is_busy = false;
-                self.progress_val = 0.0;
                 match res {
                     Ok(ok_msg) => {
                         self.overlay_stack.push(Overlay::Alert {
@@ -2057,6 +2116,9 @@ impl ClearCoreApp {
         if self.bg_anim_active() {
             subs.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::TickBackground));
         }
+        if self.spinner_active() {
+            subs.push(iced::time::every(Duration::from_millis(24)).map(|_| Message::TickSpinner));
+        }
 
         Subscription::batch(subs)
     }
@@ -2155,6 +2217,17 @@ impl ClearCoreApp {
                 );
             }
         }
+        if self.is_busy {
+            caption_right = caption_right.push(
+                container(spinner_ring(self.spinner_phase, pal, 22.0, 2.8))
+                    .padding(Padding {
+                        top: 0.0,
+                        right: 6.0,
+                        bottom: 0.0,
+                        left: 0.0,
+                    }),
+            );
+        }
         caption_right = caption_right.push(caption_right_overlay(pal));
 
         let drag_strip = mouse_area(container(horizontal_space()).width(Length::Fill).height(34))
@@ -2182,15 +2255,7 @@ impl ClearCoreApp {
             win_width: self.win_size.0,
         });
 
-        let mut main_col = column![top_chrome];
-        if self.is_busy {
-            main_col = main_col.push(
-                container(progress_bar(0.0..=100.0, self.progress_val))
-                    .height(4)
-                    .width(Length::Fill),
-            );
-        }
-        main_col = main_col.push(main_body);
+        let main_col = column![top_chrome, main_body];
 
         layers.push(
             main_col
@@ -2225,6 +2290,7 @@ impl ClearCoreApp {
                         self.lang,
                         self.pal,
                         self.is_busy,
+                        self.spinner_phase,
                         self.win_size,
                         &self.expanded_cards,
                     ) {
@@ -2236,19 +2302,28 @@ impl ClearCoreApp {
 
         // Keep window close/min/max & drag strip accessible above overlays
         if !self.overlay_stack.is_empty() {
+            let mut ov_chrome = row![drag_strip_dummy()];
+            if self.is_busy {
+                ov_chrome = ov_chrome.push(
+                    container(spinner_ring(self.spinner_phase, pal, 22.0, 2.8))
+                        .padding(Padding {
+                            top: 0.0,
+                            right: 8.0,
+                            bottom: 0.0,
+                            left: 0.0,
+                        }),
+                );
+            }
+            ov_chrome = ov_chrome.push(caption_right_overlay(pal));
             layers.push(
-                container(
-                    row![drag_strip_dummy(), caption_right_overlay(pal)]
-                        .width(Length::Fill)
-                        .align_y(Alignment::Center),
-                )
-                .padding(Padding {
-                    top: 6.0,
-                    right: 12.0,
-                    bottom: 0.0,
-                    left: 12.0,
-                })
-                .into(),
+                container(ov_chrome.width(Length::Fill).align_y(Alignment::Center))
+                    .padding(Padding {
+                        top: 6.0,
+                        right: 12.0,
+                        bottom: 0.0,
+                        left: 12.0,
+                    })
+                    .into(),
             );
         }
 

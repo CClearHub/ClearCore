@@ -14,7 +14,7 @@ use crate::filters::{
 };
 use crate::i18n::Language;
 use crate::models::ProgramDetectionResult;
-use crate::paths::{convert_to_portable_path, expand_portable_path};
+use crate::paths::{convert_to_portable_path, expand_portable_path, has_path_prefix};
 use crate::profiles::{collect_obs_referenced_assets, collect_obs_third_party_plugins, get_obs_config_dirs};
 
 fn normalize_alpha_num(input: &str) -> String {
@@ -422,6 +422,47 @@ fn add_unique_path(paths: &mut Vec<String>, candidate: &str) {
         }
     }
     paths.push(candidate.to_string());
+}
+
+fn prune_redundant_parent_paths(paths: &mut Vec<String>) {
+    let norms: Vec<String> = paths
+        .iter()
+        .map(|p| {
+            expand_portable_path(p)
+                .replace('/', "\\")
+                .trim_end_matches('\\')
+                .to_string()
+        })
+        .collect();
+    let mut keep = Vec::with_capacity(paths.len());
+    for (i, n_i) in norms.iter().enumerate() {
+        let has_child = norms.iter().enumerate().any(|(j, n_j)| {
+            i != j && !n_j.eq_ignore_ascii_case(n_i) && has_path_prefix(n_j, n_i)
+        });
+        if !has_child {
+            keep.push(paths[i].clone());
+        }
+    }
+    *paths = keep;
+}
+
+fn prune_redundant_parent_registry_keys(keys: &mut Vec<String>) {
+    let norms: Vec<String> = keys
+        .iter()
+        .map(|k| normalize_registry_key(k).trim_end_matches('\\').to_lowercase())
+        .collect();
+    let mut keep = Vec::with_capacity(keys.len());
+    for (i, n_i) in norms.iter().enumerate() {
+        let sub_prefix = format!("{n_i}\\");
+        let has_child = norms
+            .iter()
+            .enumerate()
+            .any(|(j, n_j)| i != j && n_j.starts_with(&sub_prefix));
+        if !has_child {
+            keep.push(keys[i].clone());
+        }
+    }
+    *keys = keep;
 }
 
 fn add_unique_reg_key(keys: &mut Vec<String>, candidate: &str) {
@@ -1297,6 +1338,9 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
         });
     }
 
+    prune_redundant_parent_paths(&mut result.paths);
+    prune_redundant_parent_registry_keys(&mut result.registry_keys);
+
     if !result.paths.is_empty() || !result.registry_keys.is_empty() {
         result.status_message = if is_en {
             format!(
@@ -1451,5 +1495,36 @@ mod tests {
         assert_eq!(browser_res.suggested_type, "App");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prunes_redundant_parent_paths_and_registry_keys() {
+        let mut paths = vec![
+            r"%LOCALAPPDATALOW%\Studio".to_string(),
+            r"%LOCALAPPDATALOW%\Studio\MyGame".to_string(),
+            r"D:\Saves\Other".to_string(),
+        ];
+        prune_redundant_parent_paths(&mut paths);
+        assert_eq!(
+            paths,
+            vec![
+                r"%LOCALAPPDATALOW%\Studio\MyGame".to_string(),
+                r"D:\Saves\Other".to_string(),
+            ]
+        );
+
+        let mut regs = vec![
+            r"HKEY_CURRENT_USER\Software\Studio".to_string(),
+            r"HKCU\Software\Studio\MyGame".to_string(),
+            r"HKEY_CURRENT_USER\Software\OtherApp".to_string(),
+        ];
+        prune_redundant_parent_registry_keys(&mut regs);
+        assert_eq!(
+            regs,
+            vec![
+                r"HKCU\Software\Studio\MyGame".to_string(),
+                r"HKEY_CURRENT_USER\Software\OtherApp".to_string(),
+            ]
+        );
     }
 }

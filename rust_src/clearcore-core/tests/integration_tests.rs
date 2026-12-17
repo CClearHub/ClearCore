@@ -316,3 +316,57 @@ fn exclusions_and_registry_filters_cover_games_browsers_and_stores() {
     assert!(is_registry_excluded(r"HKEY_CURRENT_USER\Software\BlockedApp\Settings", &cfg));
     assert!(!is_registry_excluded(r"HKEY_CURRENT_USER\Software\AllowedApp", &cfg));
 }
+
+#[test]
+fn zip_packing_filters_stale_caches_already_in_storage() {
+    let root = new_temp_env("zip_stale_cache");
+    let app_dir = root.join("App");
+    let src_dir = root.join("LiveApp");
+    fs::create_dir_all(&app_dir).expect("mkdir app");
+    fs::create_dir_all(&src_dir).expect("mkdir src");
+    fs::write(src_dir.join("config.json"), b"{\"ok\":true}").expect("write cfg");
+
+    // Pre-seed stale cache & Player.log inside Storage\Apps\MyApp as if left over from an older version
+    let stale_cache = app_dir
+        .join("Storage")
+        .join("Apps")
+        .join("MyApp")
+        .join("MyApp")
+        .join("img-cache");
+    fs::create_dir_all(&stale_cache).expect("mkdir stale cache");
+    fs::write(stale_cache.join("old.bin"), b"JUNK").expect("write stale cache");
+    fs::write(
+        app_dir
+            .join("Storage")
+            .join("Apps")
+            .join("MyApp")
+            .join("Player.log"),
+        b"LOG",
+    )
+    .expect("write stale log");
+
+    let mut cfg = AppConfig {
+        backup_format: "both".to_string(),
+        create_zip_archive: true,
+        only_constructive: true,
+        items: vec![BackupItem {
+            id: "myapp".to_string(),
+            name: "MyApp".to_string(),
+            item_type: "App".to_string(),
+            enabled: true,
+            paths: vec![src_dir.to_string_lossy().to_string()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let sum = perform_backup(&mut cfg, &app_dir, |_, _| {}).expect("backup");
+    let zip_path = sum.created_archive.expect("zip created");
+    let mut za = ZipArchive::new(fs::File::open(&zip_path).expect("open zip")).expect("zip");
+
+    assert!(za.by_name("Apps/MyApp/LiveApp/config.json").is_ok());
+    assert!(za.by_name("Apps/MyApp/MyApp/img-cache/old.bin").is_err());
+    assert!(za.by_name("Apps/MyApp/Player.log").is_err());
+
+    let _ = fs::remove_dir_all(&root);
+}

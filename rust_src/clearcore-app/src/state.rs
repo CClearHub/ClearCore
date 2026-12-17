@@ -65,8 +65,8 @@ pub enum Overlay {
     AddProgram {
         name: String,
         is_game: bool,
-        paths_raw: String,
-        registry_raw: String,
+        paths: Vec<String>,
+        registry_keys: Vec<String>,
         description: String,
         status_msg: String,
     },
@@ -100,6 +100,7 @@ pub enum Overlay {
 pub enum Message {
     NoOp,
     TickBackground,
+    TickSpinner,
     WindowResized(f32, f32),
     WindowMaximizedState(bool),
     FileDropped(PathBuf),
@@ -154,8 +155,12 @@ pub enum Message {
     AddProgDetectionReady(ProgramDetectionResult),
     AddProgNameChanged(String),
     AddProgTypeChanged(bool),
-    AddProgPathsChanged(String),
-    AddProgRegistryChanged(String),
+    AddProgPathChanged(usize, String),
+    AddProgAddPathRow,
+    AddProgRemovePathRow(usize),
+    AddProgRegistryChanged(usize, String),
+    AddProgAddRegistryRow,
+    AddProgRemoveRegistryRow(usize),
     AddProgDescChanged(String),
     AddProgSave,
 
