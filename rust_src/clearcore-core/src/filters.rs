@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use clearcore_win::registry::normalize_registry_key;
 
@@ -44,6 +45,13 @@ pub fn is_junk_subfolder(dir_name: &str) -> bool {
             | "log"
             | "cache"
             | "caches"
+            | ".cache"
+            | "update_cache"
+            | "component_crx_cache"
+            | "wasmttsengine"
+            | "img-cache"
+            | "imagecache"
+            | "image_cache"
             | "code cache"
             | "gpucache"
             | "dawncache"
@@ -140,7 +148,7 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
     }
 
     // 4. Heavy browser / WebView2 / Electron / CEF / GPU caches
-    const CACHE_SEGMENTS: [&str; 22] = [
+    const CACHE_SEGMENTS: [&str; 29] = [
         "ebwebview",
         "code cache",
         "gpucache",
@@ -163,6 +171,13 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
         r"node_modules\.cache",
         "deriveddatacache",
         "intermediate",
+        ".cache",
+        "update_cache",
+        "component_crx_cache",
+        "wasmttsengine",
+        "img-cache",
+        "imagecache",
+        "image_cache",
     ];
     for seg in CACHE_SEGMENTS {
         let mid = format!(r"\{seg}\");
@@ -180,7 +195,14 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
         || name.ends_with(".etl")
         || name.starts_with("hs_err_pid")
         || name.ends_with(".hprof")
-        || matches!(name.as_str(), "thumbs.db" | "desktop.ini" | ".ds_store")
+        || matches!(
+            name.as_str(),
+            "thumbs.db"
+                | "desktop.ini"
+                | ".ds_store"
+                | "localsimtexturecache.package"
+                | "localthumbcache.package"
+        )
     {
         return true;
     }
@@ -291,6 +313,199 @@ pub fn is_registry_excluded(reg_key: &str, cfg: &AppConfig) -> bool {
     false
 }
 
+/// Returns `true` if `dir_name` is a known game-engine, runtime, or redistributable directory
+/// that must never be proposed as a whole save/settings folder.
+pub fn is_engine_or_runtime_dir(dir_name: &str) -> bool {
+    let raw_low = dir_name.trim().to_ascii_lowercase();
+    if raw_low.is_empty() || raw_low.ends_with("_data") {
+        return true;
+    }
+    let alnum: String = raw_low
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    matches!(
+        alnum.as_str(),
+        "" | "monobleedingedge"
+            | "mono"
+            | "il2cppdata"
+            | "etc"
+            | "engine"
+            | "commonredist"
+            | "redist"
+            | "vcredist"
+            | "directx"
+            | "dotnet"
+            | "crashreportclient"
+            | "locales"
+            | "locale"
+            | "resources"
+            | "bin"
+            | "lib"
+            | "libs"
+            | "plugins"
+            | "shaders"
+            | "cache"
+            | "logs"
+            | "log"
+            | "temp"
+            | "tmp"
+            | "runtimes"
+            | "nodemodules"
+            | "pycache"
+            | "cef"
+            | "webview2"
+            | "jre"
+            | "jdk"
+            | "java"
+            | "python"
+            | "assets"
+            | "icons"
+            | "fonts"
+            | "docs"
+            | "doc"
+            | "help"
+            | "licenses"
+            | "legal"
+            | "samples"
+            | "examples"
+            | "tests"
+            | "test"
+            | "tools"
+            | "x64"
+            | "x86"
+            | "amd64"
+            | "win32"
+            | "win64"
+            | "internal"
+            | "managed"
+            | "streamingassets"
+    )
+}
+
+/// Returns `true` if `path` points inside a known game-engine runtime hierarchy.
+pub fn is_engine_relative_path(path: &Path) -> bool {
+    let low = path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    low.contains(r"\etc\mono")
+        || low.ends_with(r"\etc\mono")
+        || low.contains(r"\engine\binaries")
+        || low.contains(r"\engine\content")
+        || low.contains(r"_data\managed")
+        || low.contains(r"_data\il2cpp_data")
+        || low.contains(r"_data\plugins")
+        || low.contains(r"\monobleedingedge")
+}
+
+/// Reads Unity `<Product>_Data\app.info` if present next to the game executable,
+/// returning `(company, product, data_dir)`.
+pub fn detect_unity_app_info(exe_dir: &Path) -> Option<(String, String, PathBuf)> {
+    let rd = fs::read_dir(exe_dir).ok()?;
+    for entry in rd.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name_low = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !name_low.ends_with("_data") {
+            continue;
+        }
+        let app_info = path.join("app.info");
+        if app_info.is_file() {
+            if let Ok(raw) = fs::read_to_string(&app_info) {
+                let lines: Vec<String> = raw
+                    .lines()
+                    .map(|l| l.trim().trim_start_matches('\u{FEFF}').to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                if lines.len() >= 2 {
+                    return Some((lines[0].clone(), lines[1].clone(), path));
+                } else if lines.len() == 1 {
+                    return Some((String::new(), lines[0].clone(), path));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Detects the game engine (`"Unity"`, `"Unreal"`, or `"Godot"`) from markers in `exe_dir`.
+pub fn detect_game_engine(exe_dir: &Path) -> Option<&'static str> {
+    if !exe_dir.is_dir() {
+        return None;
+    }
+    if exe_dir.join("UnityPlayer.dll").is_file() {
+        return Some("Unity");
+    }
+    if exe_dir.join("Engine").join("Binaries").is_dir()
+        || exe_dir.join("Engine").join("Content").is_dir()
+    {
+        return Some("Unreal");
+    }
+    // Unreal binaries often live in `<Game>\<Project>\Binaries\Win64\` while `Engine\` is two levels up
+    if let Some(p1) = exe_dir.parent() {
+        if let Some(p2) = p1.parent() {
+            if p2.join("Engine").join("Binaries").is_dir() {
+                return Some("Unreal");
+            }
+        }
+        if let Some(p3) = p1.parent().and_then(Path::parent) {
+            if p3.join("Engine").join("Binaries").is_dir() {
+                return Some("Unreal");
+            }
+        }
+    }
+
+    if let Ok(rd) = fs::read_dir(exe_dir) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let name_low = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if p.is_dir() && name_low.ends_with("_data") {
+                if p.join("Managed").is_dir()
+                    || p.join("il2cpp_data").is_dir()
+                    || p.join("app.info").is_file()
+                    || p.join("globalgamemanagers").is_file()
+                {
+                    return Some("Unity");
+                }
+            } else if p.is_file()
+                && (name_low.ends_with(".pck")
+                    || name_low.starts_with("godot")
+                    || name_low.starts_with("libgodot"))
+            {
+                return Some("Godot");
+            }
+        }
+    }
+    None
+}
+
+/// Returns non-empty save subdirectories (`SaveFiles`, `Saves`, `SaveData`) inside `<data_dir>\StreamingAssets`.
+pub fn find_unity_streaming_save_dirs(data_dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let sa = data_dir.join("StreamingAssets");
+    if !sa.is_dir() {
+        return out;
+    }
+    if let Ok(rd) = fs::read_dir(&sa) {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let low = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if matches!(low.as_str(), "savefiles" | "saves" | "savedata")
+                && fs::read_dir(&p).map(|mut r| r.next().is_some()).unwrap_or(false)
+            {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +555,28 @@ mod tests {
             r"HKEY_CURRENT_USER\Software\TestApp\Settings",
             &cfg
         ));
+    }
+
+    #[test]
+    fn real_archive_cache_and_engine_filters_work() {
+        let cfg = AppConfig::default();
+        for p in [
+            r"C:\App\themes\.cache\theme.bin",
+            r"C:\App\update_cache\pending_update.bin",
+            r"C:\App\obs-browser\component_crx_cache\abc.bin",
+            r"C:\App\obs-browser\WasmTtsEngine\bindings.wasm",
+            r"C:\App\img-cache\avatar.bin",
+            r"C:\Users\u\Documents\Electronic Arts\The Sims 4\localsimtexturecache.package",
+        ] {
+            assert!(is_path_excluded(p, &cfg), "expected excluded: {p}");
+        }
+
+        assert!(is_engine_or_runtime_dir("CoolGame_Data"));
+        assert!(is_engine_or_runtime_dir("MonoBleedingEdge"));
+        assert!(is_engine_or_runtime_dir("il2cpp_data"));
+        assert!(is_engine_or_runtime_dir("CrashReportClient"));
+        assert!(!is_engine_or_runtime_dir("SaveFiles"));
+        assert!(is_engine_relative_path(Path::new(r"D:\Games\X\X_Data\Managed\Assembly-CSharp.dll")));
+        assert!(is_engine_relative_path(Path::new(r"D:\Games\X\etc\mono\2.0\machine.config")));
     }
 }

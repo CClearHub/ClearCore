@@ -8,7 +8,10 @@ use clearcore_win::registry::{list_subkeys, normalize_registry_key, registry_key
 use clearcore_win::shortcut_pe::{read_pe_version_info, resolve_shortcut};
 use regex::Regex;
 
-use crate::filters::is_junk_subfolder;
+use crate::filters::{
+    detect_game_engine, detect_unity_app_info, find_unity_streaming_save_dirs,
+    is_engine_or_runtime_dir, is_engine_relative_path, is_junk_subfolder,
+};
 use crate::i18n::Language;
 use crate::models::ProgramDetectionResult;
 use crate::paths::{convert_to_portable_path, expand_portable_path};
@@ -20,52 +23,6 @@ fn normalize_alpha_num(input: &str) -> String {
         .filter(|c| c.is_alphanumeric())
         .flat_map(|c| c.to_lowercase())
         .collect()
-}
-
-fn is_runtime_engine_subfolder(dir_name: &str) -> bool {
-    let n = normalize_alpha_num(dir_name);
-    matches!(
-        n.as_str(),
-        "" | "internal"
-            | "bin"
-            | "lib"
-            | "libs"
-            | "locale"
-            | "locales"
-            | "resources"
-            | "runtimes"
-            | "nodemodules"
-            | "pycache"
-            | "x64"
-            | "x86"
-            | "amd64"
-            | "win32"
-            | "win64"
-            | "assets"
-            | "icons"
-            | "fonts"
-            | "shaders"
-            | "docs"
-            | "doc"
-            | "help"
-            | "licenses"
-            | "legal"
-            | "samples"
-            | "examples"
-            | "tests"
-            | "test"
-            | "tools"
-            | "redist"
-            | "vcredist"
-            | "directx"
-            | "dotnet"
-            | "jre"
-            | "jdk"
-            | "java"
-            | "python"
-            | "cef"
-            | "webview2"
-    )
 }
 
 fn is_ignored_engine_or_config_file(file_name: &str) -> bool {
@@ -280,6 +237,7 @@ fn score_portable_subfolder(
     let mut config_count = 0i32;
     let mut direct_config_count = 0i32;
     let mut bin_count = 0i32;
+    let mut giant_asset_bytes: u64 = 0;
     let mut scanned = 0usize;
 
     let mut newer_than_exe = match (
@@ -298,7 +256,10 @@ fn score_portable_subfolder(
             }
             if sub.path().is_dir() {
                 let sn = sub.file_name().to_string_lossy().to_string();
-                if !is_junk_subfolder(&sn) && !is_runtime_engine_subfolder(&sn) {
+                if !is_junk_subfolder(&sn)
+                    && !is_engine_or_runtime_dir(&sn)
+                    && !is_engine_relative_path(&sub.path())
+                {
                     dirs_to_scan.push(sub.path());
                 }
             }
@@ -324,6 +285,22 @@ fn score_portable_subfolder(
                 .and_then(|e| e.to_str())
                 .map(|e| format!(".{}", e.to_ascii_lowercase()))
                 .unwrap_or_default();
+
+            if let Ok(meta) = entry.metadata() {
+                let flen = meta.len();
+                if flen > 150 * 1024 * 1024 {
+                    return -100;
+                }
+                if matches!(
+                    ext.as_str(),
+                    ".assets" | ".resource" | ".pak" | ".pck" | ".bundle" | ".dll" | ".exe"
+                ) {
+                    giant_asset_bytes = giant_asset_bytes.saturating_add(flen);
+                    if giant_asset_bytes > 250 * 1024 * 1024 {
+                        return -100;
+                    }
+                }
+            }
 
             if matches!(
                 ext.as_str(),
@@ -620,7 +597,7 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
         .unwrap_or("")
         .to_string();
 
-    let clean_name = if !pe.product_name.is_empty()
+    let mut clean_name = if !pe.product_name.is_empty()
         && !pe.product_name.to_ascii_lowercase().ends_with(".exe")
     {
         pe.product_name.clone()
@@ -630,6 +607,22 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
         exe_name.clone()
     };
 
+    let unity_info = exe_dir.as_deref().and_then(detect_unity_app_info);
+    let mut unity_company = String::new();
+    let mut unity_product = String::new();
+    if let Some((u_comp, u_prod, u_data_dir)) = unity_info {
+        unity_company = u_comp;
+        unity_product = u_prod;
+        if (pe.product_name.is_empty() || pe.product_name.to_ascii_lowercase().ends_with(".exe"))
+            && !unity_product.is_empty()
+        {
+            clean_name = unity_product.clone();
+        }
+        for sd in find_unity_streaming_save_dirs(&u_data_dir) {
+            add_unique_path(&mut result.paths, &convert_to_portable_path(&sd.to_string_lossy()));
+        }
+    }
+
     result.suggested_name = clean_name.clone();
     result.suggested_type = "App".to_string();
     result.suggested_description = if is_en {
@@ -637,6 +630,57 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
     } else {
         "Настройки и профили приложения".to_string()
     };
+
+    let exe_low_pre = exe_name.to_ascii_lowercase();
+    let prod_low_pre = clean_name.to_ascii_lowercase();
+    let is_known_app_or_browser = matches!(
+        exe_low_pre.as_str(),
+        "chrome"
+            | "msedge"
+            | "brave"
+            | "vivaldi"
+            | "opera"
+            | "firefox"
+            | "waterfox"
+            | "librewolf"
+            | "zen"
+            | "floorp"
+            | "browser"
+            | "windhawk"
+            | "notepad++"
+            | "prismlauncher"
+            | "telegram"
+            | "discord"
+    ) || prod_low_pre.contains("obs studio")
+        || prod_low_pre.contains("windhawk")
+        || prod_low_pre.contains("prism launcher")
+        || prod_low_pre.contains("notepad++");
+
+    if !is_known_app_or_browser {
+        let engine = exe_dir.as_deref().and_then(detect_game_engine);
+        let manifest_match = if engine.is_none() {
+            crate::scanner::is_known_manifest_game(
+                &crate::config::determine_app_dir(),
+                &[&clean_name, &exe_name, &pe.product_name, &unity_product],
+            )
+        } else {
+            None
+        };
+        if engine.is_some() || manifest_match.is_some() {
+            if let Some(m_title) = manifest_match {
+                if clean_name.eq_ignore_ascii_case(&exe_name) && !m_title.is_empty() {
+                    clean_name = m_title;
+                    result.suggested_name = clean_name.clone();
+                }
+            }
+            result.suggested_type = "Game".to_string();
+            result.suggested_description = if is_en {
+                "Game saves and configuration".to_string()
+            } else {
+                "Сохранения и настройки игры".to_string()
+            };
+        }
+    }
 
     for arg_path in extract_paths_from_arguments(&lnk_args) {
         add_unique_path(&mut result.paths, &convert_to_portable_path(&arg_path));
@@ -670,6 +714,8 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
         &clean_name,
         &pe.product_name,
         &pe.company_name,
+        &unity_company,
+        &unity_product,
         &orig_name,
         &internal_name,
     ] {
@@ -983,7 +1029,7 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
             let portable_names: HashSet<&'static str> = [
                 "data", "appdata", "portabledata", "config", "configs", "configuration",
                 "settings", "profile", "profiles", "presets", "themes", "skins", "mods",
-                "modssource", "plugins", "scripts", "saves", "save", "savedata", "instances",
+                "modssource", "scripts", "saves", "save", "savedata", "instances",
                 "userdata", "tdata", "user", "state", "storage", "prefs", "preferences",
                 "playlists", "db", "database",
             ]
@@ -1016,7 +1062,8 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
                     .unwrap_or("")
                     .to_string();
                 if is_junk_subfolder(&dir_name)
-                    || is_runtime_engine_subfolder(&dir_name)
+                    || is_engine_or_runtime_dir(&dir_name)
+                    || is_engine_relative_path(&cur)
                     || is_ignored_auto_detect_folder(&dir_name, &cur)
                 {
                     continue;
@@ -1089,12 +1136,33 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
     }
 
     // Level 4: User profiles & ProgramData
+    let my_games = if docs.is_empty() {
+        String::new()
+    } else {
+        Path::new(&docs).join("My Games").to_string_lossy().to_string()
+    };
+    let mut company_candidates: Vec<&str> = Vec::new();
+    for c in [&pe.company_name, &unity_company] {
+        let ct = c.trim();
+        if !ct.is_empty() && !company_candidates.iter().any(|x| x.eq_ignore_ascii_case(ct)) {
+            company_candidates.push(ct);
+        }
+    }
+    let mut product_candidates: Vec<&str> = Vec::new();
+    for p in [&clean_name, &exe_name, &pe.product_name, &unity_product] {
+        let pt = p.trim();
+        if !pt.is_empty() && !product_candidates.iter().any(|x| x.eq_ignore_ascii_case(pt)) {
+            product_candidates.push(pt);
+        }
+    }
+
     for base_str in [
         &app_data,
         &local_app_data,
         &local_low,
         &prog_data,
         &docs,
+        &my_games,
         &saved_games,
     ] {
         let base_dir = Path::new(base_str);
@@ -1132,12 +1200,9 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
                 }
             }
         }
-        if !pe.company_name.is_empty() && !clean_name.is_empty() {
-            for p_cand in [&clean_name, &exe_name, &pe.product_name] {
-                if p_cand.is_empty() {
-                    continue;
-                }
-                let nested = base_dir.join(&pe.company_name).join(p_cand);
+        for c_cand in &company_candidates {
+            for p_cand in &product_candidates {
+                let nested = base_dir.join(c_cand).join(p_cand);
                 if nested.is_dir()
                     && !is_ignored_auto_detect_folder(p_cand, &nested)
                     && fs::read_dir(&nested)
@@ -1186,6 +1251,14 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
     }
 
     // Level 6: Registry (HKCU\Software, HKLM\SOFTWARE, HKLM\SOFTWARE\WOW6432Node)
+    for c_cand in &company_candidates {
+        for p_cand in &product_candidates {
+            let full_key = format!(r"HKEY_CURRENT_USER\Software\{c_cand}\{p_cand}");
+            if registry_key_exists(&full_key) {
+                add_unique_reg_key(&mut result.registry_keys, &full_key);
+            }
+        }
+    }
     for (root, sub_path, is_hklm, prefix) in [
         (HKeyRoot::Hkcu, "Software", false, r"HKEY_CURRENT_USER\Software\"),
         (HKeyRoot::Hklm, "SOFTWARE", true, r"HKEY_LOCAL_MACHINE\SOFTWARE\"),
@@ -1213,6 +1286,15 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
                 }
             }
         }
+    }
+
+    if let Some(ref ed) = exe_dir {
+        let ed_norm = normalize_comparable_path(&ed.to_string_lossy());
+        result.paths.retain(|p| {
+            let expanded = expand_portable_path(p);
+            let p_norm = normalize_comparable_path(&expanded);
+            !p_norm.eq_ignore_ascii_case(&ed_norm)
+        });
     }
 
     if !result.paths.is_empty() || !result.registry_keys.is_empty() {
@@ -1274,4 +1356,100 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
     }
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("clearcore_det_{tag}_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).expect("mkdir temp");
+        dir
+    }
+
+    #[test]
+    fn unity_game_detects_app_info_streaming_saves_and_excludes_engine_dirs() {
+        let root = temp_test_dir("unity");
+        let data_dir = root.join("CoolGame_Data");
+        let il2cpp = data_dir.join("il2cpp_data");
+        let mono = root.join("MonoBleedingEdge");
+        let save_files = data_dir.join("StreamingAssets").join("SaveFiles");
+        fs::create_dir_all(&il2cpp).expect("mkdir il2cpp");
+        fs::create_dir_all(&mono).expect("mkdir mono");
+        fs::create_dir_all(&save_files).expect("mkdir savefiles");
+
+        let exe = root.join("CoolGame.exe");
+        fs::write(&exe, b"MZ").expect("write exe");
+        fs::write(root.join("UnityPlayer.dll"), b"DLL").expect("write unityplayer");
+        fs::write(data_dir.join("app.info"), b"Acme Studio\nCool Game Title\n").expect("write app.info");
+        fs::write(save_files.join("slot1.sav"), b"SAVE").expect("write sav");
+
+        let res = detect_program_data(&exe.to_string_lossy(), Language::En);
+        assert_eq!(res.suggested_type, "Game");
+        assert_eq!(res.suggested_name, "Cool Game Title");
+        assert!(
+            res.paths.iter().any(|p| p.to_ascii_lowercase().ends_with(r"streamingassets\savefiles")),
+            "StreamingAssets\\SaveFiles should be detected: {:?}",
+            res.paths
+        );
+        assert!(
+            !res.paths.iter().any(|p| p.to_ascii_lowercase().ends_with("coolgame_data")),
+            "CoolGame_Data must never be added whole: {:?}",
+            res.paths
+        );
+        assert!(
+            !res.paths.iter().any(|p| p.to_ascii_lowercase().contains("monobleedingedge")),
+            "MonoBleedingEdge must never be added: {:?}",
+            res.paths
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unreal_game_is_classified_as_game_and_excludes_engine() {
+        let root = temp_test_dir("unreal");
+        let eng_bin = root.join("Engine").join("Binaries").join("Win64");
+        fs::create_dir_all(&eng_bin).expect("mkdir engine");
+        let exe = root.join("MyUnrealGame.exe");
+        fs::write(&exe, b"MZ").expect("write exe");
+
+        let res = detect_program_data(&exe.to_string_lossy(), Language::Ru);
+        assert_eq!(res.suggested_type, "Game");
+        assert!(!res.paths.iter().any(|p| p.to_ascii_lowercase().ends_with(r"\engine")));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn portable_app_browser_and_cyrillic_paths_behave_correctly() {
+        let root = temp_test_dir("app_cyrillic");
+        let app_dir = root.join("Утилита Тест");
+        let logs_dir = app_dir.join("logs");
+        let cache_dir = app_dir.join("cache");
+        let saves_dir = app_dir.join("saves");
+        fs::create_dir_all(&logs_dir).expect("mkdir logs");
+        fs::create_dir_all(&cache_dir).expect("mkdir cache");
+        fs::create_dir_all(&saves_dir).expect("mkdir saves");
+
+        let exe = app_dir.join("МояУтилита.exe");
+        fs::write(&exe, b"MZ").expect("write exe");
+        fs::write(app_dir.join("settings.ini"), b"[Main]\nlang=ru\n").expect("write ini");
+        fs::write(logs_dir.join("app.log"), b"log").expect("write log");
+        fs::write(cache_dir.join("c.bin"), b"cache").expect("write cache");
+        fs::write(saves_dir.join("слот1.sav"), b"save").expect("write sav");
+
+        let res = detect_program_data(&exe.to_string_lossy(), Language::Ru);
+        assert_eq!(res.suggested_type, "App");
+        assert!(res.paths.iter().any(|p| p.ends_with("settings.ini")));
+        assert!(res.paths.iter().any(|p| p.to_ascii_lowercase().ends_with("saves")));
+        assert!(!res.paths.iter().any(|p| p.to_ascii_lowercase().ends_with("logs")));
+        assert!(!res.paths.iter().any(|p| p.to_ascii_lowercase().ends_with("cache")));
+
+        let browser_res = detect_program_data(r"C:\NonExistent\chrome.exe", Language::En);
+        assert_eq!(browser_res.suggested_type, "App");
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

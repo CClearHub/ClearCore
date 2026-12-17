@@ -14,7 +14,10 @@ use walkdir::WalkDir;
 
 use crate::config::{append_log_line, save_config_to_path};
 use crate::error::{CoreError, CoreResult};
-use crate::filters::{is_path_excluded, is_registry_excluded, wildcard_match};
+use crate::filters::{
+    is_engine_or_runtime_dir, is_junk_subfolder, is_path_excluded, is_registry_excluded,
+    wildcard_match,
+};
 use crate::i18n::Language;
 use crate::models::{AppConfig, DetectedGame, DEFAULT_MANIFEST_URL};
 use crate::paths::{
@@ -172,6 +175,43 @@ pub fn update_manifest(
         let _ = save_config_to_path(cfg, &app_dir.join("config.json"));
     }
     result
+}
+
+/// Streams `manifest.yaml` top-level game titles to check if any candidate name is a known game.
+pub fn is_known_manifest_game(app_dir: &Path, candidates: &[&str]) -> Option<String> {
+    let cand_set: HashSet<String> = candidates
+        .iter()
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| s.chars().count() >= 3)
+        .collect();
+    if cand_set.is_empty() {
+        return None;
+    }
+
+    let manifest_path = get_manifest_file_path(app_dir);
+    if !manifest_path.is_file() {
+        return None;
+    }
+    let file = fs::File::open(&manifest_path).ok()?;
+    let reader = BufReader::with_capacity(64 * 1024, file);
+    for line_res in reader.lines() {
+        let Ok(line) = line_res else {
+            continue;
+        };
+        if line.is_empty() || line.starts_with(' ') || line.starts_with('\t') || line.starts_with('#') {
+            continue;
+        }
+        let trimmed = line.trim_end();
+        if let Some(raw_title) = trimmed.strip_suffix(':') {
+            let unquoted = raw_title
+                .trim()
+                .trim_matches(|c| c == '\'' || c == '"');
+            if !unquoted.is_empty() && cand_set.contains(&unquoted.to_lowercase()) {
+                return Some(unquoted.to_string());
+            }
+        }
+    }
+    None
 }
 
 pub fn load_manifest_cloud_stores_map(app_dir: &Path) -> HashMap<String, Vec<String>> {
@@ -495,7 +535,21 @@ pub fn calculate_game_size(paths: &[String], cfg: &AppConfig) -> (i64, i32) {
                 }
             }
         } else if p.is_dir() {
-            for entry in WalkDir::new(p).follow_links(false).into_iter().flatten() {
+            for entry in WalkDir::new(p)
+                .follow_links(false)
+                .into_iter()
+                .filter_entry(|e| {
+                    if e.depth() == 0 {
+                        return true;
+                    }
+                    if e.file_type().is_dir() {
+                        let dn = e.file_name().to_string_lossy();
+                        return !is_junk_subfolder(&dn) && !is_engine_or_runtime_dir(&dn);
+                    }
+                    true
+                })
+                .flatten()
+            {
                 if !entry.file_type().is_file() {
                     continue;
                 }
@@ -560,10 +614,17 @@ fn discover_standard_game_folders(
                 continue;
             }
             let g_name = entry.file_name().to_string_lossy().to_string();
-            if g_name.is_empty() || found.contains_key(&g_name.to_lowercase()) {
+            if g_name.is_empty()
+                || is_junk_subfolder(&g_name)
+                || is_engine_or_runtime_dir(&g_name)
+                || found.contains_key(&g_name.to_lowercase())
+            {
                 continue;
             }
             let raw_s = path.to_string_lossy().to_string();
+            if is_path_excluded(&raw_s, cfg) {
+                continue;
+            }
             let (total_bytes, file_count) = calculate_game_size(std::slice::from_ref(&raw_s), cfg);
             if file_count == 0 {
                 continue;
