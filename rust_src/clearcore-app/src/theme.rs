@@ -36,7 +36,7 @@ pub const THEME_PRESETS: &[ThemePresetInfo] = &[
     ThemePresetInfo { name: "Piña Paraíso", accent_hex: "#FBBF24", background_hex: "#15130B", text_hex: "#FFFBEB", is_light: false },
 ];
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb8 {
     pub r: u8,
     pub g: u8,
@@ -51,6 +51,73 @@ impl Rgb8 {
     pub fn to_color(self, alpha: u8) -> Color {
         Color::from_rgba8(self.r, self.g, self.b, f32::from(alpha) / 255.0)
     }
+}
+
+pub fn try_parse_hex_color(hex: &str) -> Option<Rgb8> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() == 6 {
+        if let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&h[0..2], 16),
+            u8::from_str_radix(&h[2..4], 16),
+            u8::from_str_radix(&h[4..6], 16),
+        ) {
+            return Some(Rgb8::new(r, g, b));
+        }
+    }
+    None
+}
+
+pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgb8 {
+    let hue = h.rem_euclid(360.0);
+    let sat = s.clamp(0.0, 1.0);
+    let val = v.clamp(0.0, 1.0);
+
+    let c = val * sat;
+    let x = c * (1.0 - ((hue / 60.0) % 2.0 - 1.0).abs());
+    let m = val - c;
+
+    let (r1, g1, b1) = if hue < 60.0 {
+        (c, x, 0.0)
+    } else if hue < 120.0 {
+        (x, c, 0.0)
+    } else if hue < 180.0 {
+        (0.0, c, x)
+    } else if hue < 240.0 {
+        (0.0, x, c)
+    } else if hue < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+
+    Rgb8::new(
+        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    )
+}
+
+pub fn rgb_to_hsv(rgb: Rgb8) -> (f32, f32, f32) {
+    let r = f32::from(rgb.r) / 255.0;
+    let g = f32::from(rgb.g) / 255.0;
+    let b = f32::from(rgb.b) / 255.0;
+
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+
+    let h = if d < 1e-5 {
+        0.0
+    } else if (max - r).abs() < 1e-5 {
+        60.0 * (((g - b) / d).rem_euclid(6.0))
+    } else if (max - g).abs() < 1e-5 {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+
+    let s = if max < 1e-5 { 0.0 } else { d / max };
+    (h.rem_euclid(360.0), s, max)
 }
 
 pub fn parse_hex_color(hex: &str, fallback: Rgb8) -> Rgb8 {
@@ -671,5 +738,29 @@ mod tests {
         };
         let pal_b = ThemePalette::build(&bright);
         assert!(pal_b.accent_on_text.r < 0.2);
+    }
+
+    #[test]
+    fn hsv_rgb_roundtrip_works() {
+        let samples = [
+            Rgb8::new(255, 0, 0),
+            Rgb8::new(0, 255, 0),
+            Rgb8::new(0, 0, 255),
+            Rgb8::new(255, 255, 255),
+            Rgb8::new(0, 0, 0),
+            Rgb8::new(129, 140, 248), // #818CF8
+        ];
+        for c in samples {
+            let (h, s, v) = rgb_to_hsv(c);
+            let back = hsv_to_rgb(h, s, v);
+            assert!(
+                (i32::from(c.r) - i32::from(back.r)).abs() <= 1
+                    && (i32::from(c.g) - i32::from(back.g)).abs() <= 1
+                    && (i32::from(c.b) - i32::from(back.b)).abs() <= 1,
+                "roundtrip mismatch for {c:?} -> ({h}, {s}, {v}) -> {back:?}"
+            );
+        }
+        assert_eq!(try_parse_hex_color("#818CF8"), Some(Rgb8::new(129, 140, 248)));
+        assert_eq!(try_parse_hex_color("#818C"), None);
     }
 }

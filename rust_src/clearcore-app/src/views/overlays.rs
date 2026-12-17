@@ -2,17 +2,22 @@ use std::collections::HashSet;
 
 use clearcore_core::i18n::{t, Language};
 use clearcore_core::models::{compare_display_names, AppConfig, BackupItem};
+use iced::widget::canvas::{self, Canvas, Frame, Geometry, Path, Stroke};
 use iced::widget::{
     button, checkbox, column, container, horizontal_space, mouse_area, opaque, pick_list,
     progress_bar, row, scrollable, text, text_input,
 };
-use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
+use iced::{
+    mouse, Alignment, Background, Border, Color, Element, Length, Padding, Point, Rectangle, Size,
+    Theme,
+};
 
 use crate::icons::{self, svg_icon};
 use crate::state::{format_bytes, ColorField, Message, Overlay, ScannerSelectKind};
 use crate::theme::{
-    card_style, chk_style, input_style, modal_style, parse_hex_color, pick_menu_style, pick_style,
-    primary_button_style, scroll_style, secondary_button_style, ThemePalette,
+    card_style, chk_style, hsv_to_rgb, input_style, modal_style, parse_hex_color,
+    pick_menu_style, pick_style, primary_button_style, scroll_style, secondary_button_style,
+    ThemePalette,
 };
 
 /// Wraps any modal body in a full-screen darkened opaque scrim that blocks background input and closes on outside click (`×` + `Esc` also supported).
@@ -139,6 +144,210 @@ pub fn expand_chevron<'a>(
     .into()
 }
 
+struct SvPaletteCanvas {
+    hue: f32,
+    sat: f32,
+    val: f32,
+    border: Color,
+}
+
+impl canvas::Program<Message> for SvPaletteCanvas {
+    type State = bool;
+
+    fn update(
+        &self,
+        dragging: &mut Self::State,
+        event: canvas::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> (canvas::event::Status, Option<Message>) {
+        let pick_at = |pos: Point| -> Message {
+            let s = ((pos.x - bounds.x) / bounds.width.max(1.0)).clamp(0.0, 1.0);
+            let v = (1.0 - (pos.y - bounds.y) / bounds.height.max(1.0)).clamp(0.0, 1.0);
+            Message::ColorPickerHsvChanged(self.hue, s, v)
+        };
+
+        match event {
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                if let Some(pos) = cursor.position_over(bounds) {
+                    *dragging = true;
+                    return (canvas::event::Status::Captured, Some(pick_at(pos)));
+                }
+            }
+            canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) if *dragging => {
+                if let Some(pos) = cursor.position() {
+                    return (canvas::event::Status::Captured, Some(pick_at(pos)));
+                }
+            }
+            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                *dragging = false;
+            }
+            _ => {}
+        }
+        (canvas::event::Status::Ignored, None)
+    }
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let w = bounds.width;
+        let h = bounds.height;
+
+        let pure_hue = hsv_to_rgb(self.hue, 1.0, 1.0).to_color(255);
+        let sat_grad = canvas::gradient::Linear::new(Point::ORIGIN, Point::new(w, 0.0))
+            .add_stop(0.0, Color::WHITE)
+            .add_stop(1.0, pure_hue);
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), sat_grad);
+
+        let val_grad = canvas::gradient::Linear::new(Point::ORIGIN, Point::new(0.0, h))
+            .add_stop(0.0, Color::TRANSPARENT)
+            .add_stop(1.0, Color::BLACK);
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), val_grad);
+
+        frame.stroke(
+            &Path::rectangle(Point::new(0.5, 0.5), Size::new((w - 1.0).max(1.0), (h - 1.0).max(1.0))),
+            Stroke::default().with_color(self.border).with_width(1.0),
+        );
+
+        let cx = self.sat.clamp(0.0, 1.0) * w;
+        let cy = (1.0 - self.val.clamp(0.0, 1.0)) * h;
+        let cur_col = hsv_to_rgb(self.hue, self.sat, self.val).to_color(255);
+        frame.fill(&Path::circle(Point::new(cx, cy), 7.0), cur_col);
+        frame.stroke(
+            &Path::circle(Point::new(cx, cy), 7.0),
+            Stroke::default().with_color(Color::WHITE).with_width(2.0),
+        );
+        frame.stroke(
+            &Path::circle(Point::new(cx, cy), 8.5),
+            Stroke::default()
+                .with_color(Color::from_rgba8(0, 0, 0, 0.65))
+                .with_width(1.5),
+        );
+
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        dragging: &Self::State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if *dragging || cursor.is_over(bounds) {
+            mouse::Interaction::Crosshair
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+
+struct HueBarCanvas {
+    hue: f32,
+    sat: f32,
+    val: f32,
+    border: Color,
+}
+
+impl canvas::Program<Message> for HueBarCanvas {
+    type State = bool;
+
+    fn update(
+        &self,
+        dragging: &mut Self::State,
+        event: canvas::Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> (canvas::event::Status, Option<Message>) {
+        let pick_at = |pos: Point| -> Message {
+            let h = ((pos.x - bounds.x) / bounds.width.max(1.0)).clamp(0.0, 1.0) * 360.0;
+            Message::ColorPickerHsvChanged(h, self.sat, self.val)
+        };
+
+        match event {
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                if let Some(pos) = cursor.position_over(bounds) {
+                    *dragging = true;
+                    return (canvas::event::Status::Captured, Some(pick_at(pos)));
+                }
+            }
+            canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) if *dragging => {
+                if let Some(pos) = cursor.position() {
+                    return (canvas::event::Status::Captured, Some(pick_at(pos)));
+                }
+            }
+            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                *dragging = false;
+            }
+            _ => {}
+        }
+        (canvas::event::Status::Ignored, None)
+    }
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &iced::Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let w = bounds.width;
+        let h = bounds.height;
+
+        let hue_grad = canvas::gradient::Linear::new(Point::ORIGIN, Point::new(w, 0.0))
+            .add_stop(0.0, Color::from_rgb8(255, 0, 0))
+            .add_stop(1.0 / 6.0, Color::from_rgb8(255, 255, 0))
+            .add_stop(2.0 / 6.0, Color::from_rgb8(0, 255, 0))
+            .add_stop(3.0 / 6.0, Color::from_rgb8(0, 255, 255))
+            .add_stop(4.0 / 6.0, Color::from_rgb8(0, 0, 255))
+            .add_stop(5.0 / 6.0, Color::from_rgb8(255, 0, 255))
+            .add_stop(1.0, Color::from_rgb8(255, 0, 0));
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), hue_grad);
+
+        frame.stroke(
+            &Path::rectangle(Point::new(0.5, 0.5), Size::new((w - 1.0).max(1.0), (h - 1.0).max(1.0))),
+            Stroke::default().with_color(self.border).with_width(1.0),
+        );
+
+        let tx = ((self.hue.rem_euclid(360.0)) / 360.0 * w).clamp(4.0, (w - 4.0).max(4.0));
+        let thumb_col = hsv_to_rgb(self.hue, 1.0, 1.0).to_color(255);
+        let r = (h * 0.42).max(6.0);
+        frame.fill(&Path::circle(Point::new(tx, h * 0.5), r), thumb_col);
+        frame.stroke(
+            &Path::circle(Point::new(tx, h * 0.5), r),
+            Stroke::default().with_color(Color::WHITE).with_width(2.0),
+        );
+        frame.stroke(
+            &Path::circle(Point::new(tx, h * 0.5), r + 1.5),
+            Stroke::default()
+                .with_color(Color::from_rgba8(0, 0, 0, 0.65))
+                .with_width(1.5),
+        );
+
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        dragging: &Self::State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if *dragging || cursor.is_over(bounds) {
+            mouse::Interaction::Pointer
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}
+
 pub fn view_overlay<'a>(
     overlay: &'a Overlay,
     cfg: &'a AppConfig,
@@ -150,12 +359,19 @@ pub fn view_overlay<'a>(
 ) -> Option<Element<'a, Message>> {
     match overlay {
         Overlay::Settings => None, // Rendered via views::settings_view::view_settings
-        Overlay::ColorPicker { field, hex_input } => {
+        Overlay::ColorPicker {
+            field,
+            hex_input,
+            hue,
+            sat,
+            val,
+        } => {
+            let small = win_size.0 < 1000.0 || win_size.1 < 700.0;
             let swatches: &[&str] = &[
                 "#818CF8", "#6366F1", "#38BDF8", "#60A5FA", "#34D399", "#2DD4BF", "#FACC15",
                 "#F97316", "#FB7185", "#EF4444", "#A78BFA", "#FFFFFF", "#F1F5F9", "#0F1117",
             ];
-            let preview_rgb = parse_hex_color(hex_input, pal.accent_rgb);
+            let preview_rgb = hsv_to_rgb(*hue, *sat, *val);
             let preview_box = container(iced::widget::vertical_space())
                 .width(56)
                 .height(38)
@@ -168,6 +384,24 @@ pub fn view_overlay<'a>(
                     },
                     ..Default::default()
                 });
+
+            let sv_palette = Canvas::new(SvPaletteCanvas {
+                hue: *hue,
+                sat: *sat,
+                val: *val,
+                border: pal.border,
+            })
+            .width(Length::Fill)
+            .height(if small { 130 } else { 170 });
+
+            let hue_bar = Canvas::new(HueBarCanvas {
+                hue: *hue,
+                sat: *sat,
+                val: *val,
+                border: pal.border,
+            })
+            .width(Length::Fill)
+            .height(22);
 
             let mut row1 = row![].spacing(8);
             let mut row2 = row![].spacing(8);
@@ -206,6 +440,8 @@ pub fn view_overlay<'a>(
 
             let content = column![
                 text(field_lbl).size(16.0).color(pal.subtle_text),
+                sv_palette,
+                hue_bar,
                 row1,
                 row2,
                 row![
@@ -232,13 +468,13 @@ pub fn view_overlay<'a>(
                 ]
                 .spacing(12),
             ]
-            .spacing(14);
+            .spacing(12);
 
             Some(modal_shell(
                 pal,
                 t(lang, "ColorPickerTitle"),
                 Some(t(lang, "ColorPickerSubtitle").to_string()),
-                420.0,
+                440.0,
                 win_size,
                 content.into(),
             ))

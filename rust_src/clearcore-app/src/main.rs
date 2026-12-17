@@ -58,7 +58,8 @@ use crate::state::{
     PromptTarget, ScannerSelectKind, SettingsTab,
 };
 use crate::theme::{
-    parse_hex_color, primary_button_style, win_chrome_btn_style, ThemePalette, THEME_PRESETS,
+    hsv_to_rgb, parse_hex_color, primary_button_style, rgb_to_hsv, try_parse_hex_color,
+    win_chrome_btn_style, ThemePalette, THEME_PRESETS,
 };
 use crate::views::main_view::{view_main, MainViewProps};
 use crate::views::overlays::view_overlay;
@@ -1852,22 +1853,63 @@ impl ClearCoreApp {
                     ColorField::Text => self.cfg.text_color.clone(),
                     ColorField::Constellation => self.cfg.constellation_color.clone(),
                 };
+                let rgb = parse_hex_color(&cur, self.pal.accent_rgb);
+                let (hue, sat, val) = rgb_to_hsv(rgb);
                 self.overlay_stack.push(Overlay::ColorPicker {
                     field,
                     hex_input: cur,
+                    hue,
+                    sat,
+                    val,
                 });
                 Task::none()
             }
 
             Message::ColorPickerHexChanged(hex) => {
-                if let Some(Overlay::ColorPicker { hex_input, .. }) = self.overlay_stack.last_mut() {
-                    *hex_input = hex;
+                if let Some(Overlay::ColorPicker {
+                    hex_input,
+                    hue,
+                    sat,
+                    val,
+                    ..
+                }) = self.overlay_stack.last_mut()
+                {
+                    *hex_input = hex.clone();
+                    if let Some(rgb) = try_parse_hex_color(&hex) {
+                        let (nh, ns, nv) = rgb_to_hsv(rgb);
+                        if ns > 0.001 {
+                            *hue = nh;
+                        }
+                        *sat = ns;
+                        *val = nv;
+                    }
+                }
+                Task::none()
+            }
+
+            Message::ColorPickerHsvChanged(h, s, v) => {
+                if let Some(Overlay::ColorPicker {
+                    hex_input,
+                    hue,
+                    sat,
+                    val,
+                    ..
+                }) = self.overlay_stack.last_mut()
+                {
+                    let nh = h.clamp(0.0, 360.0);
+                    let ns = s.clamp(0.0, 1.0);
+                    let nv = v.clamp(0.0, 1.0);
+                    *hue = nh;
+                    *sat = ns;
+                    *val = nv;
+                    let rgb = hsv_to_rgb(nh, ns, nv);
+                    *hex_input = format!("#{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b);
                 }
                 Task::none()
             }
 
             Message::ApplyColorPicker => {
-                if let Some(Overlay::ColorPicker { field, hex_input }) = self.overlay_stack.pop() {
+                if let Some(Overlay::ColorPicker { field, hex_input, .. }) = self.overlay_stack.pop() {
                     let clean = hex_input.trim().to_string();
                     if !clean.is_empty() {
                         match field {

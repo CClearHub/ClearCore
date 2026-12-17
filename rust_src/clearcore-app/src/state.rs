@@ -48,6 +48,9 @@ pub enum Overlay {
     ColorPicker {
         field: ColorField,
         hex_input: String,
+        hue: f32,
+        sat: f32,
+        val: f32,
     },
     Restore {
         selected_ids: HashSet<String>,
@@ -228,6 +231,7 @@ pub enum Message {
     SetThemePreset(String),
     OpenColorPicker(ColorField),
     ColorPickerHexChanged(String),
+    ColorPickerHsvChanged(f32, f32, f32),
     ApplyColorPicker,
     ResetColorField(ColorField),
     SetContrast(u8),
