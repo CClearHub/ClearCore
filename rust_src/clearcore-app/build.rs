@@ -1,11 +1,11 @@
 fn main() {
-    println!("cargo:rerun-if-changed=../../_source/app.ico");
+    println!("cargo:rerun-if-changed=assets/app.ico");
     println!("cargo:rerun-if-changed=build.rs");
 
     #[cfg(target_os = "windows")]
     {
         let mut res = winresource::WindowsResource::new();
-        res.set_icon("../../_source/app.ico");
+        res.set_icon("assets/app.ico");
         res.set_manifest(
             r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
   <assemblyIdentity version="1.0.8.0" processorArchitecture="amd64" name="ClearHub.ClearCore" type="win32"/>

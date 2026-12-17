@@ -18,8 +18,8 @@ use crate::theme::{
     THEME_PRESETS,
 };
 
-const TELEGRAM_ICON_BYTES: &[u8] = include_bytes!("../../../../_source/telegram.png");
-const GITHUB_ICON_BYTES: &[u8] = include_bytes!("../../../../_source/github.png");
+const TELEGRAM_ICON_BYTES: &[u8] = include_bytes!("../../assets/telegram.png");
+const GITHUB_ICON_BYTES: &[u8] = include_bytes!("../../assets/github.png");
 
 fn decode_png_handle(bytes: &[u8]) -> Handle {
     match ::image::load_from_memory(bytes) {
