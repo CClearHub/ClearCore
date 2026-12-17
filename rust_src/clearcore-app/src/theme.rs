@@ -120,8 +120,6 @@ pub fn resolve_is_light(cfg: &AppConfig) -> bool {
 #[derive(Debug, Clone, Copy)]
 pub struct ThemePalette {
     pub is_light: bool,
-    pub is_glass: bool,
-    pub border_width: f32,
 
     pub bg: Color,
     pub surface: Color,
@@ -198,111 +196,18 @@ impl ThemePalette {
         let surf_base = adjust_rgb(bg_rgb, surf_delta);
         let modal_base = adjust_rgb(bg_rgb, modal_delta);
         let side_base = adjust_rgb(bg_rgb, side_delta);
-        let mut brd_base = adjust_rgb(bg_rgb, brd_delta);
-
-        let gs = if cfg.glass_style.trim().is_empty() {
-            if cfg.glass_theme { "frosted" } else { "off" }
-        } else {
-            cfg.glass_style.trim()
-        }
-        .to_ascii_lowercase();
-        let is_glass = gs != "off";
-
-        let (mut surf_a, mut modal_a, mut side_a, mut brd_a) = (255u8, 255u8, 255u8, 255u8);
-        let (mut acc_a, mut acc_hover_a, mut acc_light_a, mut acc_brd_a) =
-            (255u8, 255u8, 255u8, if is_glass { 140u8 } else { 165u8 });
-        let mut acc_tint = 0.0f64;
-        let mut border_width = 1.0f32;
-
-        match gs.as_str() {
-            "transparent" => {
-                surf_a = 72;
-                modal_a = 112;
-                side_a = 92;
-                brd_a = 115;
-                acc_a = 80;
-                acc_hover_a = 120;
-                acc_light_a = 210;
-                acc_brd_a = 130;
-            }
-            "frosted" => {
-                surf_a = 165;
-                modal_a = 202;
-                side_a = 182;
-                brd_a = 150;
-                acc_a = 95;
-                acc_hover_a = 135;
-                acc_light_a = 215;
-                acc_brd_a = 140;
-            }
-            "blurred" => {
-                surf_a = 118;
-                modal_a = 158;
-                side_a = 136;
-                brd_a = 135;
-                acc_a = 90;
-                acc_hover_a = 130;
-                acc_light_a = 215;
-                acc_brd_a = 145;
-            }
-            "liquid" => {
-                surf_a = 105;
-                modal_a = 148;
-                side_a = 126;
-                brd_a = 185;
-                acc_a = 115;
-                acc_hover_a = 155;
-                acc_light_a = 225;
-                acc_brd_a = 175;
-                acc_tint = 0.30;
-                border_width = 1.25;
-            }
-            "liquid3d" => {
-                surf_a = 128;
-                modal_a = 172;
-                side_a = 148;
-                brd_a = 220;
-                acc_a = 125;
-                acc_hover_a = 165;
-                acc_light_a = 235;
-                acc_brd_a = 200;
-                acc_tint = 0.45;
-                border_width = 1.8;
-            }
-            _ => {}
-        }
-
-        if acc_tint > 0.0 {
-            brd_base = Rgb8::new(
-                (f64::from(brd_base.r) * (1.0 - acc_tint) + f64::from(accent_rgb.r) * acc_tint)
-                    .round() as u8,
-                (f64::from(brd_base.g) * (1.0 - acc_tint) + f64::from(accent_rgb.g) * acc_tint)
-                    .round() as u8,
-                (f64::from(brd_base.b) * (1.0 - acc_tint) + f64::from(accent_rgb.b) * acc_tint)
-                    .round() as u8,
-            );
-        }
+        let brd_base = adjust_rgb(bg_rgb, brd_delta);
 
         let acc_hover_base = adjust_rgb(accent_rgb, if is_light { -18 } else { 22 });
         let acc_light_base = adjust_rgb(accent_rgb, if is_light { -30 } else { 42 });
 
-        let a_ratio = f64::from(acc_a) / 255.0;
-        let effective_accent = Rgb8::new(
-            (f64::from(accent_rgb.r) * a_ratio + f64::from(bg_rgb.r) * (1.0 - a_ratio)).round()
-                as u8,
-            (f64::from(accent_rgb.g) * a_ratio + f64::from(bg_rgb.g) * (1.0 - a_ratio)).round()
-                as u8,
-            (f64::from(accent_rgb.b) * a_ratio + f64::from(bg_rgb.b) * (1.0 - a_ratio)).round()
-                as u8,
-        );
-
-        let c_txt = contrast_ratio(txt_rgb, effective_accent);
-        let c_bg = contrast_ratio(bg_rgb, effective_accent);
+        let c_txt = contrast_ratio(txt_rgb, accent_rgb);
+        let c_bg = contrast_ratio(bg_rgb, accent_rgb);
         let accent_on_rgb = if relative_luminance(accent_rgb) > 0.55 {
             Rgb8::new(15, 23, 42)
         } else if c_txt.max(c_bg) >= 3.0 {
             if c_txt >= c_bg { txt_rgb } else { bg_rgb }
-        } else if relative_luminance(effective_accent) > 0.35 {
+        } else if relative_luminance(accent_rgb) > 0.35 {
             Rgb8::new(15, 23, 42)
         } else {
             Rgb8::new(255, 255, 255)
@@ -312,24 +217,22 @@ impl ThemePalette {
 
         Self {
             is_light,
-            is_glass,
-            border_width,
 
             bg: bg_rgb.to_color(255),
-            surface: surf_base.to_color(if is_glass { surf_a } else { 255 }),
-            modal: modal_base.to_color(if is_glass { modal_a } else { 255 }),
-            sidebar: side_base.to_color(if is_glass { side_a } else { 255 }),
-            control: adjust_rgb(bg_rgb, ctrl_delta).to_color(if is_glass { surf_a.max(150) } else { 255 }),
+            surface: surf_base.to_color(255),
+            modal: modal_base.to_color(255),
+            sidebar: side_base.to_color(255),
+            control: adjust_rgb(bg_rgb, ctrl_delta).to_color(255),
             hover: adjust_rgb(bg_rgb, hover_delta).to_color(255),
             track: adjust_rgb(bg_rgb, track_delta).to_color(255),
-            border: brd_base.to_color(if is_glass { brd_a } else { 255 }),
+            border: brd_base.to_color(255),
 
             accent_rgb,
-            accent: accent_rgb.to_color(if is_glass { acc_a } else { 255 }),
-            accent_hover: acc_hover_base.to_color(if is_glass { acc_hover_a } else { 255 }),
-            accent_light: acc_light_base.to_color(if is_glass { acc_light_a } else { 255 }),
+            accent: accent_rgb.to_color(255),
+            accent_hover: acc_hover_base.to_color(255),
+            accent_light: acc_light_base.to_color(255),
             accent_soft: accent_rgb.to_color(if is_light { 40 } else { 52 }),
-            accent_border: accent_rgb.to_color(acc_brd_a),
+            accent_border: accent_rgb.to_color(165),
             accent_on_text: accent_on_rgb.to_color(255),
 
             text: txt_rgb.to_color(255),
@@ -351,7 +254,7 @@ pub fn card_style(pal: ThemePalette, radius: f32) -> impl Fn(&Theme) -> containe
         text_color: Some(pal.text),
         border: Border {
             color: pal.border,
-            width: pal.border_width,
+            width: 1.0,
             radius: Radius::from(radius),
         },
         shadow: Shadow {
@@ -367,7 +270,7 @@ pub fn modal_style(pal: ThemePalette) -> impl Fn(&Theme) -> container::Style {
         background: Some(Background::Color(pal.modal)),
         text_color: Some(pal.text),
         border: Border {
-            color: if pal.is_glass { pal.accent_border } else { pal.border },
+            color: pal.border,
             width: 1.2,
             radius: Radius::from(20.0),
         },
@@ -603,8 +506,6 @@ pub fn dark_fab_style(pal: ThemePalette) -> impl Fn(&Theme, button::Status) -> b
         let bg = if hovered { pal.hover } else { pal.surface };
         let (brd, bw) = if hovered {
             (pal.accent, 2.0)
-        } else if pal.is_glass {
-            (pal.accent_border, 1.2)
         } else {
             (pal.border, 1.0)
         };
@@ -653,7 +554,7 @@ pub fn win_chrome_btn_style(
 
 pub fn pick_menu_style(pal: ThemePalette) -> impl Fn(&Theme) -> menu::Style {
     move |_| menu::Style {
-        background: Background::Color(Color { a: 1.0, ..pal.modal }),
+        background: Background::Color(pal.modal),
         border: Border {
             color: pal.border,
             width: 1.0,
@@ -756,19 +657,16 @@ mod tests {
                 accent_color: p.accent_hex.to_string(),
                 background_color: p.background_hex.to_string(),
                 text_color: p.text_hex.to_string(),
-                glass_style: "frosted".to_string(),
-                glass_theme: true,
                 ..Default::default()
             };
             let pal = ThemePalette::build(&cfg);
-            assert!(pal.is_glass);
             assert_eq!(pal.is_light, p.is_light);
+            assert!((pal.surface.a - 1.0).abs() < 0.001);
         }
 
         // Bright yellow accent must yield dark checkmark/text
         let bright = AppConfig {
             accent_color: "#FDE047".to_string(),
-            glass_style: "off".to_string(),
             ..Default::default()
         };
         let pal_b = ThemePalette::build(&bright);

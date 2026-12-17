@@ -231,7 +231,6 @@ pub enum Message {
     ApplyColorPicker,
     ResetColorField(ColorField),
     SetContrast(u8),
-    SetGlassStyle(String),
     ChooseWallpaper,
     RemoveWallpaper,
     SetWallpaperShowOn(String),
@@ -241,6 +240,7 @@ pub enum Message {
     SetWallpaperSettingsOpacity(u8),
     SetWallpaperBlur(u8),
     ToggleWallpaperSmoothFade(bool),
+    WallpaperLoaded(u64, Option<iced::widget::image::Handle>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

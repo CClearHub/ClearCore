@@ -133,6 +133,7 @@ struct ClearCoreApp {
     hook_installed: bool,
     bg_state: SilkBackgroundState,
     wp_handle: Option<Handle>,
+    wp_gen: u64,
     theme_dropdown_open: bool,
 }
 
@@ -169,12 +170,6 @@ impl ClearCoreApp {
         let lang = Language::from_code(&cfg.language);
         let pal = ThemePalette::build(&cfg);
         let bg_state = SilkBackgroundState::new();
-        let wp_handle = build_wallpaper_handle(
-            &cfg.wallpaper_path,
-            &cfg.wallpaper_effect,
-            cfg.wallpaper_blur,
-            cfg.wallpaper_smooth_fade,
-        );
         let status_text = if init_status.is_empty() {
             t(lang, "StatusReady").to_string()
         } else {
@@ -208,7 +203,8 @@ impl ClearCoreApp {
             last_drag_click: None,
             hook_installed: false,
             bg_state,
-            wp_handle,
+            wp_handle: None,
+            wp_gen: 0,
             theme_dropdown_open: false,
         };
         app.recompute_unchanged_ids();
@@ -216,6 +212,7 @@ impl ClearCoreApp {
         let startup_tasks = vec![
             app.spawn_rclone_probe(),
             app.spawn_update_check(false),
+            app.spawn_wallpaper_load(),
             window::get_latest()
                 .and_then(window::get_raw_id::<Message>)
                 .map(Message::HookWindow),
@@ -270,13 +267,29 @@ impl ClearCoreApp {
         vis >= 100
     }
 
-    fn refresh_wallpaper(&mut self) {
-        self.wp_handle = build_wallpaper_handle(
-            &self.cfg.wallpaper_path,
-            &self.cfg.wallpaper_effect,
-            self.cfg.wallpaper_blur,
-            self.cfg.wallpaper_smooth_fade,
-        );
+    fn spawn_wallpaper_load(&mut self) -> Task<Message> {
+        self.wp_gen = self.wp_gen.wrapping_add(1);
+        let gen = self.wp_gen;
+        let path = self.cfg.wallpaper_path.clone();
+        if path.trim().is_empty() {
+            self.wp_handle = None;
+            return Task::none();
+        }
+        let effect = self.cfg.wallpaper_effect.clone();
+        let blur_px = self.cfg.wallpaper_blur;
+        let smooth_fade = self.cfg.wallpaper_smooth_fade;
+
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    build_wallpaper_handle(&path, &effect, blur_px, smooth_fade)
+                })
+                .await
+                .ok()
+                .flatten()
+            },
+            move |handle| Message::WallpaperLoaded(gen, handle),
+        )
     }
 
     fn recompute_unchanged_ids(&mut self) {
@@ -1918,14 +1931,6 @@ impl ClearCoreApp {
                 Task::none()
             }
 
-            Message::SetGlassStyle(style) => {
-                self.cfg.glass_theme = style != "off";
-                self.cfg.glass_style = style;
-                self.save_cfg();
-                self.refresh_palette();
-                Task::none()
-            }
-
             Message::ChooseWallpaper => {
                 if let Some(f) = rfd::FileDialog::new()
                     .add_filter("Images", &["png", "jpg", "jpeg", "bmp", "webp"])
@@ -1933,13 +1938,14 @@ impl ClearCoreApp {
                 {
                     self.cfg.wallpaper_path = f.to_string_lossy().to_string();
                     self.save_cfg();
-                    self.refresh_wallpaper();
+                    return self.spawn_wallpaper_load();
                 }
                 Task::none()
             }
 
             Message::RemoveWallpaper => {
                 self.cfg.wallpaper_path.clear();
+                self.wp_gen = self.wp_gen.wrapping_add(1);
                 self.wp_handle = None;
                 self.save_cfg();
                 trim_working_set();
@@ -1955,8 +1961,7 @@ impl ClearCoreApp {
             Message::SetWallpaperEffect(v) => {
                 self.cfg.wallpaper_effect = v;
                 self.save_cfg();
-                self.refresh_wallpaper();
-                Task::none()
+                self.spawn_wallpaper_load()
             }
 
             Message::SetWallpaperScaling(v) => {
@@ -1980,14 +1985,19 @@ impl ClearCoreApp {
             Message::SetWallpaperBlur(v) => {
                 self.cfg.wallpaper_blur = i32::from(v).clamp(0, 30);
                 self.save_cfg();
-                self.refresh_wallpaper();
-                Task::none()
+                self.spawn_wallpaper_load()
             }
 
             Message::ToggleWallpaperSmoothFade(v) => {
                 self.cfg.wallpaper_smooth_fade = v;
                 self.save_cfg();
-                self.refresh_wallpaper();
+                self.spawn_wallpaper_load()
+            }
+
+            Message::WallpaperLoaded(gen, handle) => {
+                if gen == self.wp_gen {
+                    self.wp_handle = handle;
+                }
                 Task::none()
             }
         }

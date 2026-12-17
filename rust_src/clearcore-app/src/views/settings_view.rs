@@ -366,16 +366,19 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
     .on_press(Message::SwitchSettingsTab(SettingsTab::Appearance));
 
     // Telegram & GitHub icons live at bottom of Settings Sidebar (matching _source/)
+    let social_btn_sz: u16 = if narrow { 56 } else { 64 };
+    let social_ico_sz: u16 = if narrow { 46 } else { 54 };
+
     let tg_btn = tooltip(
         button(
-            container(image(telegram_icon_handle()).width(40).height(40))
+            container(image(telegram_icon_handle()).width(social_ico_sz).height(social_ico_sz))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .center_x(Length::Fill)
                 .center_y(Length::Fill),
         )
-        .width(48)
-        .height(48)
+        .width(social_btn_sz)
+        .height(social_btn_sz)
         .padding(0)
         .style(move |_, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -388,7 +391,7 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
                 border: Border {
                     color: if hovered { pal.accent_border } else { Color::TRANSPARENT },
                     width: if hovered { 1.2 } else { 0.0 },
-                    radius: 14.0.into(),
+                    radius: 16.0.into(),
                 },
                 ..Default::default()
             }
@@ -402,14 +405,14 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
 
     let gh_btn = tooltip(
         button(
-            container(image(github_icon_handle()).width(40).height(40))
+            container(image(github_icon_handle()).width(social_ico_sz).height(social_ico_sz))
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .center_x(Length::Fill)
                 .center_y(Length::Fill),
         )
-        .width(48)
-        .height(48)
+        .width(social_btn_sz)
+        .height(social_btn_sz)
         .padding(0)
         .style(move |_, status| {
             let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
@@ -422,7 +425,7 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
                 border: Border {
                     color: if hovered { pal.accent_border } else { Color::TRANSPARENT },
                     width: if hovered { 1.2 } else { 0.0 },
-                    radius: 14.0.into(),
+                    radius: 16.0.into(),
                 },
                 ..Default::default()
             }
@@ -442,9 +445,13 @@ pub fn view_settings<'a>(props: SettingsViewProps<'a>) -> Element<'a, Message> {
             nav_general,
             nav_appearance,
             vertical_space(),
-            container(row![tg_btn, gh_btn].spacing(18).align_y(Alignment::Center))
-                .width(Length::Fill)
-                .center_x(Length::Fill),
+            container(
+                row![tg_btn, gh_btn]
+                    .spacing(if narrow { 14 } else { 20 })
+                    .align_y(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .center_x(Length::Fill),
         ]
         .spacing(12),
     )
@@ -1522,42 +1529,7 @@ fn build_appearance_tab<'a>(props: &SettingsViewProps<'a>) -> Element<'a, Messag
     .spacing(12)
     .align_y(Alignment::Center);
 
-    // 1e. Glass dropdown
-    let glass_off = t(lang, "GlassOff").to_string();
-    let glass_tr = t(lang, "GlassTransparent").to_string();
-    let glass_fr = t(lang, "GlassFrosted").to_string();
-    let glass_bl = t(lang, "GlassBlurred").to_string();
-    let glass_lq = t(lang, "GlassLiquid").to_string();
-    let glass_l3 = t(lang, "GlassLiquid3D").to_string();
-
-    let cur_glass = Some(match cfg.glass_style.as_str() {
-        "transparent" => glass_tr.clone(),
-        "frosted" => glass_fr.clone(),
-        "blurred" => glass_bl.clone(),
-        "liquid" => glass_lq.clone(),
-        "liquid3d" => glass_l3.clone(),
-        _ => glass_off.clone(),
-    });
-    let glass_labels = vec![glass_off, glass_tr, glass_fr, glass_bl, glass_lq, glass_l3];
-
-    let glass_pick = pick_list(glass_labels, cur_glass, move |chosen| {
-        let code = match chosen.as_str() {
-            x if x == t(lang, "GlassTransparent") => "transparent",
-            x if x == t(lang, "GlassFrosted") => "frosted",
-            x if x == t(lang, "GlassBlurred") => "blurred",
-            x if x == t(lang, "GlassLiquid") => "liquid",
-            x if x == t(lang, "GlassLiquid3D") => "liquid3d",
-            _ => "off",
-        };
-        Message::SetGlassStyle(code.to_string())
-    })
-    .width(ctrl_w)
-    .text_size(pick_txt)
-    .padding(pick_pad)
-    .style(pick_style(pal))
-    .menu_style(pick_menu_style(pal));
-
-    // 1f. Animated BG: Color HEX pill + Toggle switch
+    // 1e. Animated BG: Color HEX pill + Toggle switch
     let anim_ctrl = row![
         color_hex_pill(
             pal,
@@ -1698,7 +1670,6 @@ fn build_appearance_tab<'a>(props: &SettingsViewProps<'a>) -> Element<'a, Messag
         appearance_row(pal, t(lang, "BackgroundLabel"), bg_ctrl.into(), true, compact_col),
         appearance_row(pal, t(lang, "TextColorLabel"), txt_ctrl.into(), true, compact_col),
         appearance_row(pal, t(lang, "ContrastLabel"), contrast_ctrl.into(), true, compact_col),
-        appearance_row(pal, t(lang, "GlassThemeLabel"), glass_pick.into(), true, compact_col),
         appearance_row(pal, t(lang, "AnimatedBgLabel"), anim_ctrl.into(), false, compact_col),
     ]);
 
@@ -1823,9 +1794,13 @@ fn build_appearance_tab<'a>(props: &SettingsViewProps<'a>) -> Element<'a, Messag
     .align_y(Alignment::End);
 
     let settings_preview_inner = container(
-        text(t(lang, "PreviewSettingsOverlayText"))
-            .size(14.5)
-            .color(pal.text),
+        container(
+            text(t(lang, "PreviewSettingsOverlayText"))
+                .size(14.5)
+                .color(pal.text),
+        )
+        .padding([10, 14])
+        .style(card_style(pal, 12.0)),
     )
     .width(Length::Fill)
     .height(Length::Fill)

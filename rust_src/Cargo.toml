@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 authors = ["ClearHub"]
 
@@ -29,7 +29,7 @@ hex = "0.4"
 rfd = "0.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "webp"] }
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
-iced = { version = "0.13", default-features = false, features = ["wgpu", "image-without-codecs", "svg", "tokio"] }
+iced = { version = "0.13", default-features = false, features = ["wgpu", "tiny-skia", "image-without-codecs", "svg", "tokio"] }
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

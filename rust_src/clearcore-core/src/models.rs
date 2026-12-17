@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub const DEFAULT_MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/reonsyy/ClearCore/main/data/manifest.yaml";
-pub const CURRENT_VERSION: &str = "2.0.1";
+pub const CURRENT_VERSION: &str = "2.0.2";
 pub const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/CClearHub/ClearCore/releases/latest";
 pub const LATEST_RELEASE_WEB: &str =
@@ -525,18 +525,8 @@ impl AppConfig {
         }
         self.contrast = self.contrast.clamp(0, 100);
 
-        if self.glass_style.trim().is_empty() {
-            self.glass_style = if self.glass_theme { "frosted" } else { "off" }.to_string();
-        } else {
-            self.glass_style = self.glass_style.trim().to_ascii_lowercase();
-        }
-        if !matches!(
-            self.glass_style.as_str(),
-            "off" | "transparent" | "frosted" | "blurred" | "liquid" | "liquid3d"
-        ) {
-            self.glass_style = if self.glass_theme { "frosted" } else { "off" }.to_string();
-        }
-        self.glass_theme = self.glass_style != "off";
+        self.glass_theme = false;
+        self.glass_style = "off".to_string();
 
         if self.wallpaper_show_on.is_empty() {
             self.wallpaper_show_on = "all".to_string();
