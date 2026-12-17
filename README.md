@@ -11,14 +11,15 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-30363d?style=flat-square&labelColor=161b22&logo=windows&logoColor=c9d1d9)](https://github.com/CClearHub/ClearCore/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Iced%200.13-30363d?style=flat-square&labelColor=161b22&logo=rust&logoColor=c9d1d9)](rust_src)
 
-[Возможности](#возможности) · [Установка](#установка) · [Использование](#использование) · [Сборка](#сборка-из-исходников)
-
-**RU | [EN](README.en.md)**
-
 <br />
 <a href="https://t.me/clear_hub">
   <img src="assets/telegram-banner.svg" alt="Telegram — ClearHub" width="680" />
 </a>
+<br />
+
+[Возможности](#возможности) · [Установка](#установка) · [Использование](#использование) · [Сборка](#сборка-из-исходников)
+
+**RU | [EN](README.en.md)**
 
 </div>
 
@@ -131,10 +132,9 @@ cargo test   --manifest-path rust_src/Cargo.toml --workspace
 | `rust_src/clearcore-core` | Конфиг, сканер, движок бэкапа и восстановления, фильтры, rclone, обновления |
 | `rust_src/clearcore-win` | Интеграция с Windows: реестр, Планировщик задач, UAC, защита завершения, рамка окна |
 | `rust_src/clearcore-app` | Приложение на Iced, экраны и WGSL-фон |
-| `_source/` | Архив реализации на C# / WPF (v1.x), оставлен для справки |
 
 </details>
 
 ## Ссылки
 
-[Releases](https://github.com/CClearHub/ClearCore/releases) · [Telegram](https://t.me/clear_hub) · [Лицензия MIT](LICENSE)
+[Releases](https://github.com/CClearHub/ClearCore/releases) · [Лицензия MIT](LICENSE)

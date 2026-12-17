@@ -11,14 +11,15 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-30363d?style=flat-square&labelColor=161b22&logo=windows&logoColor=c9d1d9)](https://github.com/CClearHub/ClearCore/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Iced%200.13-30363d?style=flat-square&labelColor=161b22&logo=rust&logoColor=c9d1d9)](rust_src)
 
-[Features](#features) · [Installation](#installation) · [Usage](#usage) · [Build from source](#build-from-source)
-
-**[RU](README.md) | EN**
-
 <br />
 <a href="https://t.me/clear_hub">
   <img src="assets/telegram-banner-en.svg" alt="Telegram — ClearHub" width="680" />
 </a>
+<br />
+
+[Features](#features) · [Installation](#installation) · [Usage](#usage) · [Build from source](#build-from-source)
+
+**[RU](README.md) | EN**
 
 </div>
 
@@ -132,10 +133,9 @@ Workspace layout:
 | `rust_src/clearcore-core` | Config, scanner, backup and restore engine, filters, rclone, updater |
 | `rust_src/clearcore-win` | Windows integration: registry, Task Scheduler, UAC, shutdown block, window chrome |
 | `rust_src/clearcore-app` | Iced application, views and WGSL background |
-| `_source/` | Archived C# / WPF implementation (v1.x), kept for reference |
 
 </details>
 
 ## Links
 
-[Releases](https://github.com/CClearHub/ClearCore/releases) · [Telegram](https://t.me/clear_hub) · [MIT License](LICENSE)
+[Releases](https://github.com/CClearHub/ClearCore/releases) · [MIT License](LICENSE)
