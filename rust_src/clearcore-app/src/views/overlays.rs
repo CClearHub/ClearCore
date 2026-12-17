@@ -823,12 +823,11 @@ pub fn view_overlay<'a>(
                     } else {
                         ""
                     };
-                    let raw_info = format!(
-                        "{} • {} {} • {}",
+                    let summary_line = format!(
+                        "{} • {} {}",
                         format_bytes(g.total_bytes),
                         g.file_count,
                         if is_en { "files" } else { "файлов" },
-                        g.paths.join(" | ")
                     );
                     let key = format!("scan:{}", g.id);
                     let is_exp = expanded.contains(&key);
@@ -842,7 +841,16 @@ pub fn view_overlay<'a>(
                     .align_y(Alignment::Center);
                     let mut info_col = column![name_row].spacing(if compact { 2 } else { 4 });
                     if is_exp {
-                        info_col = info_col.push(text(raw_info).size(info_sz).color(pal.muted_text));
+                        info_col = info_col.push(text(summary_line).size(info_sz).color(pal.muted_text));
+                        for p in &g.paths {
+                            info_col = info_col.push(
+                                text(p.as_str())
+                                    .size((info_sz - 1.0).max(11.5))
+                                    .color(pal.accent_light)
+                                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                                    .width(Length::Fill),
+                            );
+                        }
                     }
                     let card_row = row![
                         checkbox("", g.is_selected)

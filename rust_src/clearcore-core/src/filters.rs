@@ -60,10 +60,40 @@ pub fn is_junk_subfolder(dir_name: &str) -> bool {
             | "grshadercache"
             | "crashpad"
             | "crashes"
+            | "crashreports"
+            | "minidumps"
             | "profiler_data"
             | ".sentinel"
             | "crashdumps"
             | "crash-reports"
+            | "telemetry"
+            | "analytics"
+            | "sentry"
+            | "bugsplat"
+            | "breakpad"
+            | "diagnostics"
+            | "diagnosticdata"
+            | "metrics"
+            | "webcache"
+            | "httpcache"
+            | "mediacache"
+            | "pipelinecache"
+            | "psocache"
+            | "d3d12cache"
+            | "nv_cache"
+            | "amd_cache"
+            | "dxgi_cache"
+            | "openglcache"
+            | "vulkan_cache"
+            | "cacheddata"
+            | "cachedextensions"
+            | "cachedextensionvsixs"
+            | "cachedprofilesdata"
+            | "cpucache"
+            | "thumbnailcache"
+            | "iconcache"
+            | "fontcache"
+            | "qmlcache"
             | "temp"
             | "tmp"
             | "update"
@@ -148,7 +178,7 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
     }
 
     // 4. Heavy browser / WebView2 / Electron / CEF / GPU caches
-    const CACHE_SEGMENTS: [&str; 29] = [
+    const CACHE_SEGMENTS: [&str; 55] = [
         "ebwebview",
         "code cache",
         "gpucache",
@@ -156,6 +186,7 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
         "dawngraphitecache",
         "dawnwebgpucache",
         "shadercache",
+        "shader-cache",
         "grshadercache",
         "d3dscache",
         "directxshadercache",
@@ -178,6 +209,31 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
         "img-cache",
         "imagecache",
         "image_cache",
+        "webcache",
+        "httpcache",
+        "mediacache",
+        r"network\cache",
+        r"service worker\cachestorage",
+        r"service worker\scriptcache",
+        "pipelinecache",
+        "psocache",
+        "d3d12cache",
+        "nv_cache",
+        "amd_cache",
+        "dxgi_cache",
+        "openglcache",
+        "vulkan_cache",
+        "cacheddata",
+        "cachedextensions",
+        "cachedextensionvsixs",
+        "cachedprofilesdata",
+        "cpucache",
+        "thumbnailcache",
+        "iconcache",
+        "fontcache",
+        "qmlcache",
+        "cache",
+        "caches",
     ];
     for seg in CACHE_SEGMENTS {
         let mid = format!(r"\{seg}\");
@@ -187,7 +243,7 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
         }
     }
 
-    // 5. Crash dumps, logs & OS junk
+    // 5. Crash dumps, logs, temp/lock files & OS junk
     if name.ends_with(".dmp")
         || name.ends_with(".mdmp")
         || name.ends_with(".hdmp")
@@ -195,6 +251,13 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
         || name.ends_with(".etl")
         || name.starts_with("hs_err_pid")
         || name.ends_with(".hprof")
+        || name.ends_with(".log")
+        || name.ends_with(".log.old")
+        || name.ends_with(".log.gz")
+        || name.ends_with(".tmp")
+        || name.ends_with(".temp")
+        || name.ends_with(".crdownload")
+        || name.ends_with(".part")
         || matches!(
             name.as_str(),
             "thumbs.db"
@@ -204,19 +267,41 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
                 | "localthumbcache.package"
                 | "player.log"
                 | "player-prev.log"
+                | "output_log.txt"
+                | "debug.log"
+                | "crash.log"
+                | "singletonlock"
+                | "singletoncookie"
+                | "singletonsocket"
+                | "lockfile"
         )
     {
         return true;
     }
-    const JUNK_FOLDERS: [&str; 8] = [
+    const JUNK_FOLDERS: [&str; 23] = [
         "crashpad",
         "crashreports",
         "crashes",
         "minidumps",
         "logs",
+        "telemetry",
+        "analytics",
+        "sentry",
+        "bugsplat",
+        "breakpad",
+        "diagnostics",
+        "diagnosticdata",
+        "metrics",
+        "crashdumps",
+        "crash-reports",
+        "profiler_data",
+        ".sentinel",
         r"saved\crashes",
         r"saved\logs",
         r"saved\config\crashreportclient",
+        r"analytics\archivedevents",
+        r"insights\archivedevents",
+        "shadervariantanalytics",
     ];
     for seg in JUNK_FOLDERS {
         let mid = format!(r"\{seg}\");
@@ -224,6 +309,14 @@ pub fn is_path_excluded(full_path: &str, cfg: &AppConfig) -> bool {
         if lower.contains(&mid) || lower.ends_with(&end) {
             return true;
         }
+    }
+    if lower.contains(r"\unity\")
+        && (lower.contains(r"\analytics\")
+            || lower.ends_with(r"\analytics")
+            || lower.contains(r"\insights\")
+            || lower.ends_with(r"\insights"))
+    {
+        return true;
     }
 
     // 6. Store screenshots exclusion
@@ -498,14 +591,78 @@ pub fn find_unity_streaming_save_dirs(data_dir: &Path) -> Vec<PathBuf> {
                 continue;
             }
             let low = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if matches!(low.as_str(), "savefiles" | "saves" | "savedata")
-                && fs::read_dir(&p).map(|mut r| r.next().is_some()).unwrap_or(false)
+            if matches!(
+                low.as_str(),
+                "savefiles" | "saves" | "savedata" | "custommode" | "profiles"
+            ) && fs::read_dir(&p).map(|mut r| r.next().is_some()).unwrap_or(false)
             {
                 out.push(p);
             }
         }
     }
     out
+}
+
+/// Returns `true` if `dir` contains at least one real (non-excluded, non-junk, non-engine) file
+/// within a bounded scan (max depth 6, max 500 entries).
+pub fn dir_has_real_files(dir: &Path, cfg: &AppConfig) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    let root_norm = dir.to_string_lossy().replace('/', "\\");
+    let root_trimmed = root_norm.trim_end_matches('\\');
+
+    let iter = walkdir::WalkDir::new(dir)
+        .follow_links(false)
+        .max_depth(6)
+        .into_iter()
+        .filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            let rel_str = match e.path().strip_prefix(dir) {
+                Ok(r) => r.to_string_lossy().replace('/', "\\"),
+                Err(_) => {
+                    let p_norm = e.path().to_string_lossy().replace('/', "\\");
+                    p_norm
+                        .strip_prefix(root_trimmed)
+                        .unwrap_or(&p_norm)
+                        .trim_start_matches('\\')
+                        .to_string()
+                }
+            };
+            let rel_synthetic = format!(r"C:\{rel_str}");
+            if e.file_type().is_dir() {
+                let dname = e.file_name().to_string_lossy();
+                if is_junk_subfolder(&dname)
+                    || is_engine_or_runtime_dir(&dname)
+                    || is_engine_relative_path(e.path())
+                    || is_junk_relative_path(&rel_synthetic)
+                    || is_path_excluded(&rel_synthetic, cfg)
+                {
+                    return false;
+                }
+            }
+            true
+        });
+
+    for entry in iter.take(500).flatten() {
+        if entry.depth() == 0 || !entry.file_type().is_file() {
+            continue;
+        }
+        if is_engine_relative_path(entry.path()) {
+            continue;
+        }
+        let rel_str = match entry.path().strip_prefix(dir) {
+            Ok(r) => r.to_string_lossy().replace('/', "\\"),
+            Err(_) => entry.file_name().to_string_lossy().to_string(),
+        };
+        let rel_synthetic = format!(r"C:\{rel_str}");
+        if !is_path_excluded(&rel_synthetic, cfg) {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -571,6 +728,9 @@ mod tests {
             r"C:\Users\u\Documents\Electronic Arts\The Sims 4\localsimtexturecache.package",
             r"C:\Users\u\AppData\LocalLow\Studio\Game\Player.log",
             r"C:\Users\u\AppData\LocalLow\Studio\Game\Player-prev.log",
+            r"C:\Users\u\AppData\LocalLow\Studio\Game\Unity\guid\Analytics\ArchivedEvents\1\e",
+            r"C:\Users\u\AppData\LocalLow\Studio\Game\Unity\guid\Insights\ArchivedEvents\Session\s",
+            r"C:\Users\u\AppData\LocalLow\Studio\Game\Unity\ShaderVariantAnalytics\ShaderRuntimeInfoEvent.json",
         ] {
             assert!(is_path_excluded(p, &cfg), "expected excluded: {p}");
         }
@@ -582,5 +742,56 @@ mod tests {
         assert!(!is_engine_or_runtime_dir("SaveFiles"));
         assert!(is_engine_relative_path(Path::new(r"D:\Games\X\X_Data\Managed\Assembly-CSharp.dll")));
         assert!(is_engine_relative_path(Path::new(r"D:\Games\X\etc\mono\2.0\machine.config")));
+    }
+
+    #[test]
+    fn universal_telemetry_cache_log_and_temp_exclusions() {
+        let cfg = AppConfig::default();
+        for p in [
+            r"C:\App\Telemetry\events.bin",
+            r"C:\App\Sentry\report.json",
+            r"C:\App\WebCache\data.db",
+            r"C:\App\PipelineCache\pso.bin",
+            r"C:\App\app.log",
+            r"C:\App\download.crdownload",
+            r"C:\App\SingletonLock",
+            r"C:\Users\u\AppData\LocalLow\Dev\Game\Unity\guid\Analytics\ArchivedEvents\1.dat",
+        ] {
+            assert!(is_path_excluded(p, &cfg), "expected excluded: {p}");
+        }
+
+        for keep in [
+            r"D:\Saves\save.sav",
+            r"C:\App\settings.ini",
+            r"C:\App\profile.json",
+            r"D:\Projects\app\Cargo.lock",
+        ] {
+            assert!(!is_path_excluded(keep, &cfg), "expected kept: {keep}");
+        }
+    }
+
+    #[test]
+    fn dir_has_real_files_ignores_junk_only_trees() {
+        let cfg = AppConfig::default();
+        let root = std::env::temp_dir().join(format!("clearcore_junk_{}", uuid::Uuid::new_v4()));
+        let analytics = root
+            .join("Unity")
+            .join("abc")
+            .join("Analytics")
+            .join("ArchivedEvents");
+        let gpu_cache = root.join("GPUCache");
+        fs::create_dir_all(&analytics).expect("mkdir analytics");
+        fs::create_dir_all(&gpu_cache).expect("mkdir gpucache");
+        fs::write(root.join("Player.log"), b"log").expect("write log");
+        fs::write(root.join("temp.tmp"), b"tmp").expect("write tmp");
+        fs::write(analytics.join("e.bin"), b"telemetry").expect("write analytics");
+        fs::write(gpu_cache.join("index"), b"cache").expect("write cache");
+
+        assert!(!dir_has_real_files(&root, &cfg));
+
+        fs::write(root.join("save1.sav"), b"REAL_SAVE").expect("write save");
+        assert!(dir_has_real_files(&root, &cfg));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

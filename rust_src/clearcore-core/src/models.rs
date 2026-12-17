@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 pub const DEFAULT_MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/reonsyy/ClearCore/main/data/manifest.yaml";
-pub const CURRENT_VERSION: &str = "2.0.7";
+pub const CURRENT_VERSION: &str = "2.0.8";
 pub const LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/CClearHub/ClearCore/releases/latest";
 pub const LATEST_RELEASE_WEB: &str =

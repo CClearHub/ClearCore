@@ -9,11 +9,11 @@ use clearcore_win::shortcut_pe::{read_pe_version_info, resolve_shortcut};
 use regex::Regex;
 
 use crate::filters::{
-    detect_game_engine, detect_unity_app_info, find_unity_streaming_save_dirs,
+    detect_game_engine, detect_unity_app_info, dir_has_real_files, find_unity_streaming_save_dirs,
     is_engine_or_runtime_dir, is_engine_relative_path, is_junk_subfolder,
 };
 use crate::i18n::Language;
-use crate::models::ProgramDetectionResult;
+use crate::models::{AppConfig, ProgramDetectionResult};
 use crate::paths::{convert_to_portable_path, expand_portable_path, has_path_prefix};
 use crate::profiles::{collect_obs_referenced_assets, collect_obs_third_party_plugins, get_obs_config_dirs};
 
@@ -424,7 +424,7 @@ fn add_unique_path(paths: &mut Vec<String>, candidate: &str) {
     paths.push(candidate.to_string());
 }
 
-fn prune_redundant_parent_paths(paths: &mut Vec<String>) {
+pub fn prune_redundant_parent_paths(paths: &mut Vec<String>) {
     let norms: Vec<String> = paths
         .iter()
         .map(|p| {
@@ -446,7 +446,7 @@ fn prune_redundant_parent_paths(paths: &mut Vec<String>) {
     *paths = keep;
 }
 
-fn prune_redundant_parent_registry_keys(keys: &mut Vec<String>) {
+pub fn prune_redundant_parent_registry_keys(keys: &mut Vec<String>) {
     let norms: Vec<String> = keys
         .iter()
         .map(|k| normalize_registry_key(k).trim_end_matches('\\').to_lowercase())
@@ -1068,7 +1068,7 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
 
         if !in_protected && ed.is_dir() {
             let portable_names: HashSet<&'static str> = [
-                "data", "appdata", "portabledata", "config", "configs", "configuration",
+                "data", "appdata", "portabledata", "config", "configs", "configuration", "cfg",
                 "settings", "profile", "profiles", "presets", "themes", "skins", "mods",
                 "modssource", "scripts", "saves", "save", "savedata", "instances",
                 "userdata", "tdata", "user", "state", "storage", "prefs", "preferences",
@@ -1182,6 +1182,11 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
     } else {
         Path::new(&docs).join("My Games").to_string_lossy().to_string()
     };
+    let dot_config = if user_profile.is_empty() {
+        String::new()
+    } else {
+        Path::new(&user_profile).join(".config").to_string_lossy().to_string()
+    };
     let mut company_candidates: Vec<&str> = Vec::new();
     for c in [&pe.company_name, &unity_company] {
         let ct = c.trim();
@@ -1197,6 +1202,8 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
         }
     }
 
+    let default_cfg = AppConfig::default();
+
     for base_str in [
         &app_data,
         &local_app_data,
@@ -1205,6 +1212,7 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
         &docs,
         &my_games,
         &saved_games,
+        &dot_config,
     ] {
         let base_dir = Path::new(base_str);
         if base_str.is_empty() || !base_dir.is_dir() {
@@ -1229,11 +1237,7 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
                     }
                     dir_low.contains(&term.to_lowercase())
                 });
-                if matched
-                    && fs::read_dir(sd.path())
-                        .map(|mut r| r.next().is_some())
-                        .unwrap_or(false)
-                {
+                if matched && dir_has_real_files(&sd.path(), &default_cfg) {
                     add_unique_path(
                         &mut result.paths,
                         &convert_to_portable_path(&sd.path().to_string_lossy()),
@@ -1246,9 +1250,7 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
                 let nested = base_dir.join(c_cand).join(p_cand);
                 if nested.is_dir()
                     && !is_ignored_auto_detect_folder(p_cand, &nested)
-                    && fs::read_dir(&nested)
-                        .map(|mut r| r.next().is_some())
-                        .unwrap_or(false)
+                    && dir_has_real_files(&nested, &default_cfg)
                 {
                     add_unique_path(
                         &mut result.paths,
@@ -1277,11 +1279,7 @@ pub fn detect_program_data(exe_or_lnk_path: &str, lang: Language) -> ProgramDete
             }
             for sub in ["LocalState", "RoamingState", "Settings"] {
                 let sd = pkg.path().join(sub);
-                if sd.is_dir()
-                    && fs::read_dir(&sd)
-                        .map(|mut r| r.next().is_some())
-                        .unwrap_or(false)
-                {
+                if sd.is_dir() && dir_has_real_files(&sd, &default_cfg) {
                     add_unique_path(
                         &mut result.paths,
                         &convert_to_portable_path(&sd.to_string_lossy()),
@@ -1419,15 +1417,18 @@ mod tests {
         let il2cpp = data_dir.join("il2cpp_data");
         let mono = root.join("MonoBleedingEdge");
         let save_files = data_dir.join("StreamingAssets").join("SaveFiles");
+        let custom_mode = data_dir.join("StreamingAssets").join("CustomMode");
         fs::create_dir_all(&il2cpp).expect("mkdir il2cpp");
         fs::create_dir_all(&mono).expect("mkdir mono");
         fs::create_dir_all(&save_files).expect("mkdir savefiles");
+        fs::create_dir_all(&custom_mode).expect("mkdir custommode");
 
         let exe = root.join("CoolGame.exe");
         fs::write(&exe, b"MZ").expect("write exe");
         fs::write(root.join("UnityPlayer.dll"), b"DLL").expect("write unityplayer");
         fs::write(data_dir.join("app.info"), b"Acme Studio\nCool Game Title\n").expect("write app.info");
         fs::write(save_files.join("slot1.sav"), b"SAVE").expect("write sav");
+        fs::write(custom_mode.join("custom.json"), b"{}").expect("write custom");
 
         let res = detect_program_data(&exe.to_string_lossy(), Language::En);
         assert_eq!(res.suggested_type, "Game");
@@ -1435,6 +1436,11 @@ mod tests {
         assert!(
             res.paths.iter().any(|p| p.to_ascii_lowercase().ends_with(r"streamingassets\savefiles")),
             "StreamingAssets\\SaveFiles should be detected: {:?}",
+            res.paths
+        );
+        assert!(
+            res.paths.iter().any(|p| p.to_ascii_lowercase().ends_with(r"streamingassets\custommode")),
+            "StreamingAssets\\CustomMode should be detected: {:?}",
             res.paths
         );
         assert!(
@@ -1526,5 +1532,19 @@ mod tests {
                 r"HKEY_CURRENT_USER\Software\OtherApp".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn dir_has_real_files_rejects_telemetry_only_folder() {
+        let root = temp_test_dir("telemetry_only");
+        let unity_analytics = root.join("Unity").join("guid-1").join("Insights");
+        fs::create_dir_all(&unity_analytics).expect("mkdir insights");
+        fs::write(root.join("Player.log"), b"log").expect("write log");
+        fs::write(unity_analytics.join("session.json"), b"{}").expect("write insights");
+
+        let cfg = AppConfig::default();
+        assert!(!dir_has_real_files(&root, &cfg));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

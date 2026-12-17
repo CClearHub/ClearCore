@@ -271,7 +271,7 @@ pub fn copy_directory_smart(
         }
     }
 
-    let _ = fs::create_dir_all(dst_dir);
+    let mut dst_created = dst_dir.is_dir();
     let mut bytes: i64 = 0;
 
     let norm_lower = src_dir
@@ -348,11 +348,17 @@ pub fn copy_directory_smart(
                     }
                 }
 
-                if !need_copy || copy_file_shared_with_retry(&path, &target_file, 3).is_ok() {
-                    if need_copy {
-                        *files_copied += 1;
-                    }
+                if !need_copy {
                     bytes += src_meta.len() as i64;
+                } else {
+                    if !dst_created {
+                        let _ = fs::create_dir_all(dst_dir);
+                        dst_created = true;
+                    }
+                    if copy_file_shared_with_retry(&path, &target_file, 3).is_ok() {
+                        *files_copied += 1;
+                        bytes += src_meta.len() as i64;
+                    }
                 }
             } else if path.is_dir() {
                 let sub_dst = dst_dir.join(entry.file_name());

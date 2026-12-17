@@ -586,57 +586,85 @@ fn build_item_card<'a>(
     let mut card_col = column![header_row].spacing(12);
 
     if is_expanded {
-        let mut details_col = column![].spacing(6);
+        let mut details_col = column![].spacing(6).width(Length::Fill);
+        let path_sz = if two_cols { 13.0 } else { 14.0 };
+        let details_left_pad = if two_cols { 6.0 } else { 18.0 };
         let last_info = match (&item.last_backup, item.last_size) {
             (Some(ts), sz) if sz > 0 => format!("{} • {ts}", format_bytes(sz)),
             (Some(ts), _) => ts.clone(),
             _ => t(lang, "NeverBackedUp").to_string(),
         };
-        details_col = details_col.push(text(last_info).size(15.0).color(pal.muted_text));
+        details_col = details_col.push(text(last_info).size(if two_cols { 13.5 } else { 15.0 }).color(pal.muted_text));
 
         if let Some(ref desc) = item.description {
             if !desc.trim().is_empty() {
-                details_col = details_col.push(text(desc).size(16.0).color(pal.subtle_text));
+                details_col = details_col.push(
+                    text(desc)
+                        .size(if two_cols { 14.5 } else { 16.0 })
+                        .color(pal.subtle_text),
+                );
             }
         }
 
         if item.paths.is_empty() && !item.registry_keys.is_empty() {
             details_col = details_col.push(
                 text(t(lang, "CardOnlyRegistryNote"))
-                    .size(15.5)
+                    .size(path_sz)
                     .color(pal.muted_text),
             );
-        } else if !item.paths.is_empty() {
-            let preview = truncate_ellipsis(&item.paths.join("; "), 78);
-            details_col = details_col.push(
-                row![
-                    svg_icon(icons::FOLDER, 16.0, pal.accent_light),
-                    text(preview).size(15.5).color(pal.accent_light),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            );
+        } else {
+            for p in &item.paths {
+                details_col = details_col.push(
+                    row![
+                        container(svg_icon(icons::FOLDER, 14.0, pal.accent_light)).padding(Padding {
+                            top: 2.0,
+                            right: 0.0,
+                            bottom: 0.0,
+                            left: 0.0,
+                        }),
+                        text(p.as_str())
+                            .size(path_sz)
+                            .color(pal.accent_light)
+                            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                            .width(Length::Fill),
+                    ]
+                    .spacing(7)
+                    .width(Length::Fill)
+                    .align_y(Alignment::Start),
+                );
+            }
         }
 
-        if !item.registry_keys.is_empty() {
-            let preview = truncate_ellipsis(&item.registry_keys.join("; "), 78);
+        for reg in &item.registry_keys {
             details_col = details_col.push(
                 row![
-                    svg_icon(icons::KEY, 16.0, pal.muted_text),
-                    text(preview).size(15.5).color(pal.muted_text),
+                    container(svg_icon(icons::KEY, 14.0, pal.muted_text)).padding(Padding {
+                        top: 2.0,
+                        right: 0.0,
+                        bottom: 0.0,
+                        left: 0.0,
+                    }),
+                    text(reg.as_str())
+                        .size(path_sz)
+                        .color(pal.muted_text)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                        .width(Length::Fill),
                 ]
-                .spacing(8)
-                .align_y(Alignment::Center),
+                .spacing(7)
+                .width(Length::Fill)
+                .align_y(Alignment::Start),
             );
         }
 
         card_col = card_col.push(
-            container(details_col).padding(Padding {
-                top: 4.0,
-                right: 0.0,
-                bottom: 0.0,
-                left: 38.0,
-            }),
+            container(details_col)
+                .width(Length::Fill)
+                .padding(Padding {
+                    top: 4.0,
+                    right: 0.0,
+                    bottom: 0.0,
+                    left: details_left_pad,
+                }),
         );
     }
 

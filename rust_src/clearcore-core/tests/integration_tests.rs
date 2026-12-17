@@ -370,3 +370,64 @@ fn zip_packing_filters_stale_caches_already_in_storage() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn perform_backup_deduplicates_legacy_parent_paths_and_excludes_universal_junk() {
+    let root = new_temp_env("dedup_and_junk");
+    let app_dir = root.join("App");
+    let company_dir = root.join("LiveCompany");
+    let game_dir = company_dir.join("CoolGame");
+    let telemetry_dir = game_dir.join("Telemetry");
+    let gpu_cache_dir = game_dir.join("GPUCache");
+    fs::create_dir_all(&app_dir).expect("mkdir app");
+    fs::create_dir_all(&telemetry_dir).expect("mkdir telemetry");
+    fs::create_dir_all(&gpu_cache_dir).expect("mkdir gpucache");
+
+    fs::write(game_dir.join("save.sav"), b"REAL_SAVE").expect("write save");
+    fs::write(game_dir.join("runtime.log"), b"LOG").expect("write log");
+    fs::write(game_dir.join("pending.tmp"), b"TMP").expect("write tmp");
+    fs::write(telemetry_dir.join("events.bin"), b"TEL").expect("write tel");
+    fs::write(gpu_cache_dir.join("index"), b"GPU").expect("write gpu");
+
+    let mut cfg = AppConfig {
+        backup_format: "both".to_string(),
+        create_zip_archive: true,
+        items: vec![BackupItem {
+            id: "coolgame".to_string(),
+            name: "CoolGame".to_string(),
+            item_type: "Game".to_string(),
+            enabled: true,
+            paths: vec![
+                company_dir.to_string_lossy().to_string(),
+                game_dir.to_string_lossy().to_string(),
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let sum = perform_backup(&mut cfg, &app_dir, |_, _| {}).expect("backup");
+    assert_eq!(sum.backed_up_count, 1);
+
+    let item_backup = get_storage_root(&cfg, &app_dir)
+        .join("Games")
+        .join("CoolGame");
+    assert!(
+        !item_backup.join("LiveCompany").exists(),
+        "redundant parent folder must not be backed up"
+    );
+    assert!(item_backup.join("CoolGame").join("save.sav").is_file());
+    assert!(!item_backup.join("CoolGame").join("runtime.log").exists());
+    assert!(!item_backup.join("CoolGame").join("pending.tmp").exists());
+    assert!(!item_backup.join("CoolGame").join("Telemetry").exists());
+    assert!(!item_backup.join("CoolGame").join("GPUCache").exists());
+
+    let zip_path = sum.created_archive.expect("zip created");
+    let mut za = ZipArchive::new(fs::File::open(&zip_path).expect("open zip")).expect("zip");
+    assert!(za.by_name("Games/CoolGame/CoolGame/save.sav").is_ok());
+    assert!(za.by_name("Games/CoolGame/LiveCompany/CoolGame/save.sav").is_err());
+    assert!(za.by_name("Games/CoolGame/CoolGame/runtime.log").is_err());
+    assert!(za.by_name("Games/CoolGame/CoolGame/Telemetry/events.bin").is_err());
+
+    let _ = fs::remove_dir_all(&root);
+}

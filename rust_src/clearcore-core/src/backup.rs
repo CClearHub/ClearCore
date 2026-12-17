@@ -15,6 +15,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::config::{append_log_line, get_storage_root, save_config_to_path};
+use crate::detector::{prune_redundant_parent_paths, prune_redundant_parent_registry_keys};
 use crate::error::{CoreError, CoreResult};
 use crate::filters::{is_path_excluded, is_registry_excluded};
 use crate::i18n::Language;
@@ -644,6 +645,11 @@ where
             }
             progress(&item_name, pct);
 
+            let mut effective_paths = cfg.items[idx].paths.clone();
+            prune_redundant_parent_paths(&mut effective_paths);
+            let mut effective_reg_keys = cfg.items[idx].registry_keys.clone();
+            prune_redundant_parent_registry_keys(&mut effective_reg_keys);
+
             let safe_name = sanitize_file_name(&cfg.items[idx].name);
             let section = format!("{}s", cfg.items[idx].item_type);
             let target_dir = stage_root.join(&section).join(&safe_name);
@@ -673,7 +679,7 @@ where
 
                 if has_prior {
                     let mut live_files = 0usize;
-                    for rp in &cfg.items[idx].paths {
+                    for rp in &effective_paths {
                         let exp = apply_redirects(&expand_portable_path(rp), cfg, false);
                         let p = Path::new(&exp);
                         if p.is_file() {
@@ -691,8 +697,7 @@ where
                             }
                         }
                     }
-                    let live_regs = cfg.items[idx]
-                        .registry_keys
+                    let live_regs = effective_reg_keys
                         .iter()
                         .filter(|rk| !is_registry_excluded(rk, cfg) && registry_key_exists(rk))
                         .count();
@@ -719,8 +724,8 @@ where
                 name: &cfg.items[idx].name,
                 item_type: &cfg.items[idx].item_type,
                 id: &cfg.items[idx].id,
-                paths: &cfg.items[idx].paths,
-                registry_keys: &cfg.items[idx].registry_keys,
+                paths: &effective_paths,
+                registry_keys: &effective_reg_keys,
                 timestamp: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
             };
             if let Ok(meta_json) = serde_json::to_string_pretty(&meta) {
@@ -728,7 +733,7 @@ where
             }
 
             // 2. Files & Folders
-            for raw_path in &cfg.items[idx].paths {
+            for raw_path in &effective_paths {
                 let exp = apply_redirects(&expand_portable_path(raw_path), cfg, false);
                 let src = Path::new(&exp);
                 if src.is_file() {
@@ -766,7 +771,7 @@ where
             );
 
             // 3. Registry export
-            for rk in &cfg.items[idx].registry_keys {
+            for rk in &effective_reg_keys {
                 let norm = normalize_registry_key(rk);
                 if is_registry_excluded(&norm, cfg) {
                     continue;
@@ -785,7 +790,10 @@ where
             }
 
             // 4. Manual restore scripts
-            generate_manual_restore_files(&cfg.items[idx], &target_dir, lang);
+            let mut effective_item = cfg.items[idx].clone();
+            effective_item.paths = effective_paths;
+            effective_item.registry_keys = effective_reg_keys;
+            generate_manual_restore_files(&effective_item, &target_dir, lang);
             let _ = append_log_line(
                 &log_path,
                 &format!(
