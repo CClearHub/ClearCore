@@ -4,108 +4,112 @@
 
 # ClearCore
 
-**Portable backup and restore for game saves, application settings and registry keys on Windows. Native Rust, GPU-rendered UI, no installer.**
+**Портативное резервное копирование и восстановление сохранений игр, настроек программ и веток реестра в Windows. Нативный Rust, интерфейс на GPU, без установки.**
 
 [![Release](https://img.shields.io/github/v/release/CClearHub/ClearCore?style=flat-square&labelColor=161b22&color=30363d)](https://github.com/CClearHub/ClearCore/releases/latest)
 [![License](https://img.shields.io/github/license/CClearHub/ClearCore?style=flat-square&labelColor=161b22&color=30363d)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-30363d?style=flat-square&labelColor=161b22&logo=windows&logoColor=c9d1d9)](https://github.com/CClearHub/ClearCore/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-Iced%200.13-30363d?style=flat-square&labelColor=161b22&logo=rust&logoColor=c9d1d9)](rust_src)
 
-[Features](#features) · [Installation](#installation) · [Usage](#usage) · [Build from source](#build-from-source)
+[Возможности](#возможности) · [Установка](#установка) · [Использование](#использование) · [Сборка](#сборка-из-исходников)
 
-**EN | [RU](README.ru.md)**
+**RU | [EN](README.en.md)**
+
+<br />
+<a href="https://t.me/clear_hub">
+  <img src="assets/telegram-banner.svg" alt="Telegram — ClearHub" width="680" />
+</a>
 
 </div>
 
 ---
 
-<!-- TODO: add a screenshot of the main window to assets/ and reference it here -->
+<!-- TODO: добавить скриншот главного окна в assets/ и подключить здесь -->
 
-## Features
+## Возможности
 
-- **Game save scanner.** Finds installed games and their save locations from a manifest of 12,500+ titles, across Steam, Epic, GOG, Origin / EA, Ubisoft and Microsoft Store libraries plus custom game folders. The manifest updates from inside the app.
-- **Any program, any path.** Drop a `.lnk` or `.exe` on the window and ClearCore detects its data in `AppData`, `ProgramData`, Documents, portable folders and the registry. Folders, files and registry keys can also be added by hand.
-- **Safe, incremental backups.** Output is plain folders, ZIP archives, or both. Differential ZIPs and configurable retention keep disk usage down. *Only Constructive* mode refuses to overwrite a good backup when the source files have disappeared.
-- **Smart restore.** Remaps `%USERPROFILE%`, `%APPDATA%`, drive letters and custom path redirects when moving to another PC or disk, warns about running browsers and missing administrator rights, and can restore only the items you select.
-- **Automation.** Backup at Windows logon and before shutdown through Task Scheduler. A shutdown guard keeps Windows waiting until the backup finishes. The app keeps `config.json` and the real scheduler state in sync.
-- **Cloud sync.** Pushes the backup folder to any [rclone](https://rclone.org/) remote (Google Drive, OneDrive, Yandex Disk and others), manually or after every backup.
-- **Light mods mode.** For modded games, stores `.pw.toml` references instead of the mod files and downloads them again on restore.
-- **Native UI.** Rust and Iced 0.13 on wgpu (Vulkan or DX12). Built-in animated shader background, 28 theme presets plus custom colors, glass effects, custom wallpapers with blur and effects, Russian and English. The layout adapts from 900×620 up to full screen.
+- **Сканер сохранений игр.** Находит установленные игры и места их сохранений по манифесту из 12 500+ игр: библиотеки Steam, Epic, GOG, Origin / EA, Ubisoft, Microsoft Store и свои папки с играми. Манифест обновляется прямо из приложения.
+- **Любая программа, любой путь.** Перетащите `.lnk` или `.exe` в окно, и ClearCore найдёт данные в `AppData`, `ProgramData`, «Документах», портативных папках и реестре. Папки, файлы и ветки реестра можно добавить и вручную.
+- **Безопасные инкрементальные копии.** Результат: обычные папки, ZIP-архивы или оба варианта. Дифференциальные ZIP и настраиваемое хранение экономят место. Режим *Only Constructive* не перезаписывает хорошую копию, если исходные файлы пропали.
+- **Умное восстановление.** Подменяет `%USERPROFILE%`, `%APPDATA%`, буквы дисков и ваши правила перенаправления путей при переносе на другой ПК или диск, предупреждает о запущенных браузерах и нехватке прав администратора, восстанавливает только выбранное.
+- **Автоматизация.** Бэкап при входе в Windows и перед выключением через Планировщик задач. Защита завершения работы удерживает Windows, пока копия не будет готова. `config.json` и реальное состояние планировщика синхронизируются.
+- **Облако.** Отправка папки бэкапов на любое хранилище [rclone](https://rclone.org/) (Google Drive, OneDrive, Яндекс Диск и другие) вручную или после каждого бэкапа.
+- **Лёгкий режим модов.** Для игр с модами хранит ссылки `.pw.toml` вместо самих файлов модов и скачивает их заново при восстановлении.
+- **Нативный интерфейс.** Rust и Iced 0.13 на wgpu (Vulkan или DX12). Анимированный шейдерный фон, 28 тем плюс свои цвета, свои обои с размытием и эффектами, русский и английский языки. Вёрстка адаптируется от 900×620 до полного экрана.
 
-## Installation
+## Установка
 
-1. Download `ClearCore.exe` from [Releases](https://github.com/CClearHub/ClearCore/releases/latest).
-2. Put it in any folder. The app is portable and creates `config.json` and `Storage\` next to the executable.
-3. Run it. It checks GitHub Releases for updates and can replace itself in place.
+1. Скачайте `ClearCore.exe` на странице [Releases](https://github.com/CClearHub/ClearCore/releases/latest).
+2. Положите в любую папку. Приложение портативное и создаёт `config.json` и `Storage\` рядом с exe.
+3. Запустите. Оно проверяет обновления в GitHub Releases и умеет заменить себя на месте.
 
 > [!NOTE]
-> Run as Administrator to back up or restore paths under `C:\Program Files\` and `HKLM` registry keys.
+> Для копирования и восстановления путей в `C:\Program Files\` и веток `HKLM` запускайте от имени администратора.
 
-Requirements: Windows 10 or 11 (x64), a GPU with Vulkan or DirectX 12 support. No .NET or other runtime is needed.
+Требования: Windows 10 или 11 (x64), видеокарта с поддержкой Vulkan или DirectX 12. .NET и другие среды выполнения не нужны.
 
-## Usage
+## Использование
 
-**Typical flow**
+**Обычный сценарий**
 
-1. Open the scanner (magnifier) and add the games it found, or use `+` to add a program or custom paths.
-2. Press the lightning button to back up now. Output goes to `Storage\Games`, `Storage\Apps` and `Storage\Archives\Backup_*.zip`.
-3. Use the restore button to pick items and put them back, on this PC or a new one.
+1. Откройте сканер (лупа) и добавьте найденные игры, либо нажмите `+`, чтобы добавить программу или свои пути.
+2. Нажмите кнопку с молнией, чтобы сделать бэкап. Результат: `Storage\Games`, `Storage\Apps` и `Storage\Archives\Backup_*.zip`.
+3. Кнопкой восстановления выберите элементы и верните их на этом или новом ПК.
 
-**Settings → General** controls backup format (`simple`, `zip`, `both`), number of full and differential archives to keep, auto-backup on logon and on shutdown, *Only Constructive*, light mods mode, the storage folder, the manifest URL, rclone, extra game folders, exclusions and path redirects.
+**Настройки → Общие:** формат копий (`simple`, `zip`, `both`), число полных и дифференциальных архивов, автобэкап при входе и перед выключением, *Only Constructive*, лёгкий режим модов, папка хранения, адрес манифеста, rclone, дополнительные папки с играми, исключения и перенаправление путей.
 
-**Settings → Appearance** controls theme mode (light, dark, system), preset or custom accent, background and text colors, contrast, glass style, the animated background and wallpapers.
+**Настройки → Оформление:** режим темы (светлая, тёмная, системная), пресет или свои цвета акцента, фона и текста, контраст, стекло, анимированный фон и обои.
 
 <details>
-<summary>Command-line flags</summary>
+<summary>Флаги командной строки</summary>
 
-Used by the scheduled tasks and available for scripting. Without flags the GUI starts.
+Их использует планировщик, их же можно применять в скриптах. Без флагов запускается интерфейс.
 
-| Flag | Action |
+| Флаг | Действие |
 | --- | --- |
-| `--now`, `--force-backup` | Run a backup immediately and exit |
-| `--startup`, `--logon`, `--backup-on-start`, `--silent`, `--auto`, `-s` | Logon trigger: re-sync scheduled tasks, then back up |
-| `--shutdown`, `--backup-on-shutdown` | Shutdown trigger: back up under a shutdown block |
+| `--now`, `--force-backup` | Сразу сделать бэкап и выйти |
+| `--startup`, `--logon`, `--backup-on-start`, `--silent`, `--auto`, `-s` | Триггер входа: синхронизировать задачи планировщика и сделать бэкап |
+| `--shutdown`, `--backup-on-shutdown` | Триггер выключения: бэкап под защитой завершения работы |
 
-Startup and shutdown triggers exit without backing up when the matching option is off in `config.json`.
+Если нужная опция выключена в `config.json`, триггеры входа и выключения завершаются без бэкапа.
 
 </details>
 
 <details>
-<summary>Files and layout on disk</summary>
+<summary>Файлы и структура на диске</summary>
 
-| Path | Purpose |
+| Путь | Назначение |
 | --- | --- |
-| `config.json` | All settings; compatible with configs from the 1.x C# versions |
-| `backup.log` | Operation log |
-| `Storage\Games`, `Storage\Apps` | Mirrored folder backups |
-| `Storage\Archives\Backup_*.zip` | ZIP and differential archives |
-| `%APPDATA%\ClearCore\manifest.yaml` | Local copy of the game manifest |
+| `config.json` | Все настройки; совместим с конфигами версий 1.x на C# |
+| `backup.log` | Журнал операций |
+| `Storage\Games`, `Storage\Apps` | Копии в виде папок |
+| `Storage\Archives\Backup_*.zip` | ZIP и дифференциальные архивы |
+| `%APPDATA%\ClearCore\manifest.yaml` | Локальная копия манифеста игр |
 
-Scheduled tasks are named `ClearCore_Startup` and `ClearCore_Shutdown`.
+Задачи планировщика называются `ClearCore_Startup` и `ClearCore_Shutdown`.
 
 </details>
 
-## Performance
+## Производительность
 
-Measured on Windows 11, Ryzen 7 9800X3D, default config with the animated background on. Legacy C# / WPF `v1.0.8` against Rust `v2.0.0`.
+Замеры на Windows 11, Ryzen 7 9800X3D, конфиг по умолчанию, анимированный фон включён. Прежняя версия C# / WPF `v1.0.8` против Rust `v2.0.0`.
 
-| Metric | C# / WPF | Rust |
+| Метрика | C# / WPF | Rust |
 | --- | --- | --- |
-| Cold start to first window (median of 3) | 568.6 ms | 16.4 ms |
-| Idle CPU, 10 s window | 37.0% of system | 0.27% of system |
-| Working set at idle | 122 MB | 31 MB |
-| Executable size | 0.75 MB (needs .NET Framework 4.x) | 13.5 MB (self-contained) |
+| Холодный старт до первого окна (медиана из 3) | 568,6 мс | 16,4 мс |
+| CPU в простое, окно 10 с | 37,0% системы | 0,27% системы |
+| Working set в простое | 122 МБ | 31 МБ |
+| Размер exe | 0,75 МБ (нужен .NET Framework 4.x) | 13,5 МБ (автономный) |
 
-
-## Build from source
+## Сборка из исходников
 
 <details>
-<summary>Prerequisites and commands</summary>
+<summary>Требования и команды</summary>
 
-Requires the stable Rust toolchain with the MSVC target on Windows.
+Нужен стабильный Rust toolchain с целью MSVC под Windows.
 
 ```bat
-:: release build, copies ClearCore.exe to the repository root
+:: релизная сборка, копирует ClearCore.exe в корень репозитория
 _source_rust_build.bat
 ```
 
@@ -113,24 +117,24 @@ _source_rust_build.bat
 powershell -ExecutionPolicy Bypass -File build_rust.ps1
 ```
 
-Checks used before each release:
+Проверки перед каждым релизом:
 
 ```bat
 cargo clippy --manifest-path rust_src/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test   --manifest-path rust_src/Cargo.toml --workspace
 ```
 
-Workspace layout:
+Структура workspace:
 
-| Crate | Role |
+| Крейт | Роль |
 | --- | --- |
-| `rust_src/clearcore-core` | Config, scanner, backup and restore engine, filters, rclone, updater |
-| `rust_src/clearcore-win` | Windows integration: registry, Task Scheduler, UAC, shutdown block, window chrome |
-| `rust_src/clearcore-app` | Iced application, views and WGSL background |
-| `_source/` | Archived C# / WPF implementation (v1.x), kept for reference |
+| `rust_src/clearcore-core` | Конфиг, сканер, движок бэкапа и восстановления, фильтры, rclone, обновления |
+| `rust_src/clearcore-win` | Интеграция с Windows: реестр, Планировщик задач, UAC, защита завершения, рамка окна |
+| `rust_src/clearcore-app` | Приложение на Iced, экраны и WGSL-фон |
+| `_source/` | Архив реализации на C# / WPF (v1.x), оставлен для справки |
 
 </details>
 
-## Links
+## Ссылки
 
-[Releases](https://github.com/CClearHub/ClearCore/releases) · [Telegram](https://t.me/clear_hub) · [MIT License](LICENSE)
+[Releases](https://github.com/CClearHub/ClearCore/releases) · [Telegram](https://t.me/clear_hub) · [Лицензия MIT](LICENSE)
