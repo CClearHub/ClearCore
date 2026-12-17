@@ -6,11 +6,34 @@ use chrono::Local;
 
 use crate::error::{CoreError, CoreResult};
 use crate::models::AppConfig;
-use crate::paths::expand_portable_path;
+use crate::paths::{expand_portable_path, has_path_prefix};
 
 fn is_system_directory(dir: &Path) -> bool {
-    let norm = dir.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
-    norm.contains(r"\windows") || norm.contains(r"\program files")
+    let norm = dir.to_string_lossy().replace('/', "\\");
+    let trimmed = norm.trim_end_matches('\\');
+    if trimmed.is_empty() {
+        return false;
+    }
+
+    for env_key in ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(val) = std::env::var(env_key) {
+            if has_path_prefix(trimmed, &val) {
+                return true;
+            }
+        }
+    }
+
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\' {
+        let drive = &trimmed[..2];
+        for sys in ["Windows", "Program Files", "Program Files (x86)"] {
+            let prefix = format!("{drive}\\{sys}");
+            if has_path_prefix(trimmed, &prefix) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Determines the portable application directory (`AppDir`) matching `BackupEngine.DetermineAppDir`.
@@ -107,17 +130,33 @@ pub fn save_config_to_path(cfg: &AppConfig, config_path: &Path) -> CoreResult<()
         source: e,
     })?;
     let tmp = config_path.with_extension("json.tmp");
+    let bak = config_path.with_extension("json.bak");
     fs::write(&tmp, json.as_bytes()).map_err(|e| CoreError::Io {
         context: format!("write temp config {}", tmp.display()),
         source: e,
     })?;
-    if config_path.exists() {
-        let _ = fs::remove_file(config_path);
+    let had_existing = config_path.exists();
+    if had_existing {
+        if bak.exists() {
+            let _ = fs::remove_file(&bak);
+        }
+        fs::rename(config_path, &bak).map_err(|e| CoreError::Io {
+            context: format!("backup config to {}", bak.display()),
+            source: e,
+        })?;
     }
-    fs::rename(&tmp, config_path).map_err(|e| CoreError::Io {
-        context: format!("rename config to {}", config_path.display()),
-        source: e,
-    })?;
+    if let Err(e) = fs::rename(&tmp, config_path) {
+        if had_existing && bak.exists() {
+            let _ = fs::rename(&bak, config_path);
+        }
+        return Err(CoreError::Io {
+            context: format!("rename config to {}", config_path.display()),
+            source: e,
+        });
+    }
+    if bak.exists() {
+        let _ = fs::remove_file(&bak);
+    }
     Ok(())
 }
 
@@ -197,6 +236,44 @@ mod tests {
         let reloaded = load_config_from_path(&cfg_path, &temp_dir).expect("reload config");
         assert_eq!(reloaded.items[0].name, "Ведьмак 3: Дикая Охота");
         assert!(reloaded.cloud_exclude_gog);
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn system_directory_check_uses_path_boundaries() {
+        assert!(is_system_directory(Path::new(r"C:\Windows")));
+        assert!(is_system_directory(Path::new(r"C:\Windows\System32")));
+        assert!(is_system_directory(Path::new(r"C:\Program Files\ClearCore")));
+        assert!(is_system_directory(Path::new(r"C:\Program Files (x86)\App")));
+        assert!(!is_system_directory(Path::new(r"D:\Backup\WindowsSaves")));
+        assert!(!is_system_directory(Path::new(r"D:\MyApps\Program Files Backup")));
+    }
+
+    #[test]
+    fn ensure_storage_structure_and_atomic_save_work() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("clearcore_storage_test_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&temp_dir).expect("mkdir temp");
+
+        let cfg = AppConfig::default();
+        let storage = ensure_storage_structure(&cfg, &temp_dir).expect("create storage");
+        assert!(storage.join("Games").is_dir());
+        assert!(storage.join("Apps").is_dir());
+        assert!(storage.join("Archives").is_dir());
+
+        let sys_cfg = AppConfig {
+            backup_folder: r"C:\Windows\ClearCoreForbiddenTest".to_string(),
+            ..Default::default()
+        };
+        assert!(ensure_storage_structure(&sys_cfg, &temp_dir).is_err());
+
+        let cfg_path = temp_dir.join("config.json");
+        save_config_to_path(&cfg, &cfg_path).expect("1st save");
+        save_config_to_path(&cfg, &cfg_path).expect("2nd overwrite save");
+        assert!(cfg_path.is_file());
+        assert!(!cfg_path.with_extension("json.tmp").exists());
+        assert!(!cfg_path.with_extension("json.bak").exists());
 
         let _ = fs::remove_dir_all(&temp_dir);
     }

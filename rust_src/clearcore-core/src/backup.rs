@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
@@ -460,7 +460,7 @@ pub fn generate_manual_restore_files(item: &BackupItem, target_dir: &Path, lang:
     }
     bat.push_str("pause\r\n");
 
-fn write_if_changed(path: &Path, data: &[u8]) {
+    fn write_if_changed(path: &Path, data: &[u8]) {
     if let Ok(existing) = fs::read(path) {
         if existing == data {
             return;
@@ -476,6 +476,58 @@ fn write_if_changed(path: &Path, data: &[u8]) {
         write_if_changed(&target_dir.join("ИНСТРУКЦИЯ_КУДА_КИДАТЬ.txt"), doc.as_bytes());
         write_if_changed(&target_dir.join("ВОССТАНОВИТЬ_ВРУЧНУЮ.bat"), bat.as_bytes());
     }
+}
+
+fn is_clearcore_meta_file(name_low: &str) -> bool {
+    matches!(
+        name_low,
+        "_meta.json"
+            | "инструкция_куда_кидать.txt"
+            | "восстановить_вручную.bat"
+            | "how_to_restore.txt"
+            | "restore_manually.bat"
+    )
+}
+
+fn write_bytes_atomic(path: &Path, data: &[u8]) {
+    let tmp = PathBuf::from(format!("{}.tmp", path.to_string_lossy()));
+    if fs::write(&tmp, data).is_ok() {
+        if path.exists() {
+            let _ = fs::remove_file(path);
+        }
+        if fs::rename(&tmp, path).is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+    }
+}
+
+fn strip_zip_prefix_ci<'a>(entry_name: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut e_iter = entry_name.char_indices();
+    for p_ch in prefix.chars() {
+        let (_, e_ch) = e_iter.next()?;
+        let e_cmp = if e_ch == '\\' { '/' } else { e_ch };
+        let p_cmp = if p_ch == '\\' { '/' } else { p_ch };
+        if !e_cmp.to_lowercase().eq(p_cmp.to_lowercase()) {
+            return None;
+        }
+    }
+    let end_byte = e_iter.next().map_or(entry_name.len(), |(idx, _)| idx);
+    Some(&entry_name[end_byte..])
+}
+
+fn is_safe_zip_rel_path(rel: &str) -> bool {
+    if rel.is_empty() {
+        return false;
+    }
+    for comp in Path::new(rel).components() {
+        if matches!(
+            comp,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        ) {
+            return false;
+        }
+    }
+    true
 }
 
 fn clean_old_archives(archives_dir: &Path, keep_count: i32, log_path: &Path) {
@@ -821,6 +873,19 @@ where
 
             let mut entries_added = 0usize;
             let mut new_full_files: HashMap<String, String> = HashMap::new();
+            let baseline_map: HashMap<String, String> = if is_diff {
+                baseline
+                    .as_ref()
+                    .map(|b| {
+                        b.files
+                            .iter()
+                            .map(|(k, v)| (k.to_lowercase(), v.clone()))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                HashMap::new()
+            };
 
             let zip_result = (|| -> io::Result<()> {
                 let file = File::create(&temp_zip)?;
@@ -875,25 +940,15 @@ where
                             let sig = file_signature(&meta_f);
 
                             if is_diff {
-                                let fn_low = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                                if matches!(
-                                    fn_low.as_str(),
-                                    "_meta.json"
-                                        | "инструкция_куда_кидать.txt"
-                                        | "восстановить_вручную.bat"
-                                        | "how_to_restore.txt"
-                                        | "restore_manually.bat"
-                                ) {
+                                let fn_low = entry.file_name().to_string_lossy().to_lowercase();
+                                if is_clearcore_meta_file(&fn_low) {
                                     continue;
                                 }
-                                if let Some(ref b) = baseline {
-                                    let unchanged = b
-                                        .files
-                                        .iter()
-                                        .any(|(k, v)| k.eq_ignore_ascii_case(&entry_name) && v == &sig);
-                                    if unchanged {
-                                        continue;
-                                    }
+                                let unchanged = baseline_map
+                                    .get(&entry_name.to_lowercase())
+                                    .is_some_and(|v| v == &sig);
+                                if unchanged {
+                                    continue;
                                 }
                             } else {
                                 new_full_files.insert(entry_name.clone(), sig);
@@ -929,7 +984,7 @@ where
                         if let Some(ref mut b) = baseline {
                             b.diff_count += 1;
                             if let Ok(json) = serde_json::to_string_pretty(b) {
-                                let _ = fs::write(&baseline_path, json.as_bytes());
+                                write_bytes_atomic(&baseline_path, json.as_bytes());
                             }
                         }
                     } else if cfg.differential_limit > 0 {
@@ -939,7 +994,7 @@ where
                             files: new_full_files,
                         };
                         if let Ok(json) = serde_json::to_string_pretty(&next_base) {
-                            let _ = fs::write(&baseline_path, json.as_bytes());
+                            write_bytes_atomic(&baseline_path, json.as_bytes());
                         }
                     }
                     clean_old_archives(&archives_dir, cfg.max_zip_archives_to_keep, &log_path);
@@ -984,7 +1039,6 @@ fn extract_entries_from_zip(zip_path: &Path, entry_prefix: &str, dest_dir: &Path
         return false;
     };
     let mut extracted_any = false;
-    let prefix_low = entry_prefix.to_lowercase();
 
     for i in 0..za.len() {
         let Ok(mut entry) = za.by_index(i) else {
@@ -994,11 +1048,11 @@ fn extract_entries_from_zip(zip_path: &Path, entry_prefix: &str, dest_dir: &Path
             continue;
         }
         let name_norm = entry.name().replace('\\', "/");
-        if !name_norm.to_lowercase().starts_with(&prefix_low) {
+        let Some(stripped) = strip_zip_prefix_ci(&name_norm, entry_prefix) else {
             continue;
-        }
-        let rel = name_norm[entry_prefix.len()..].trim_start_matches('/');
-        if rel.is_empty() || rel.contains("..") {
+        };
+        let rel = stripped.trim_start_matches('/');
+        if !is_safe_zip_rel_path(rel) {
             continue;
         }
         let out_path = dest_dir.join(rel.replace('/', "\\"));
@@ -1054,7 +1108,7 @@ fn extract_item_from_archives(
         let mut found = false;
         for i in 0..za.len() {
             if let Ok(en) = za.by_index(i) {
-                if !en.is_dir() && en.name().to_lowercase().starts_with(&prefix_low) {
+                if !en.is_dir() && en.name().replace('\\', "/").to_lowercase().starts_with(&prefix_low) {
                     found = true;
                     break;
                 }
@@ -1179,15 +1233,33 @@ where
                 || (!candidate.is_file() && tp.extension().is_none());
 
             if is_dir_backup && !candidate.is_file() {
-                let src_dir = if candidate.is_dir() {
-                    &candidate
-                } else {
-                    &backup_dir
-                };
-                if src_dir.is_dir() {
+                if candidate.is_dir() {
                     let _ = fs::create_dir_all(tp);
                     let mut dummy = 0;
-                    copy_directory_smart(src_dir, tp, &mut dummy, None);
+                    copy_directory_smart(&candidate, tp, &mut dummy, None);
+                } else if backup_dir.is_dir() {
+                    let _ = fs::create_dir_all(tp);
+                    if let Ok(rd) = fs::read_dir(&backup_dir) {
+                        for e in rd.flatten() {
+                            let ep = e.path();
+                            let fname_low = e.file_name().to_string_lossy().to_lowercase();
+                            if is_clearcore_meta_file(&fname_low)
+                                || ep
+                                    .extension()
+                                    .and_then(|ex| ex.to_str())
+                                    .is_some_and(|ex| ex.eq_ignore_ascii_case("reg"))
+                            {
+                                continue;
+                            }
+                            let dst = tp.join(e.file_name());
+                            if ep.is_dir() {
+                                let mut dummy = 0;
+                                copy_directory_smart(&ep, &dst, &mut dummy, None);
+                            } else if ep.is_file() {
+                                let _ = copy_file_shared_with_retry(&ep, &dst, 3);
+                            }
+                        }
+                    }
                 }
             } else if candidate.is_file() {
                 let _ = copy_file_shared_with_retry(&candidate, tp, 3);

@@ -506,6 +506,10 @@ mod tests {
                 "RcloneNotFound",
             ] {
                 let val = t(lang, key);
+                assert!(
+                    !val.contains("::"),
+                    "key {key} contains double colon: {val}"
+                );
                 for ch in val.chars() {
                     let cp = ch as u32;
                     assert!(

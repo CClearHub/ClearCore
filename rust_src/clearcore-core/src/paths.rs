@@ -15,9 +15,40 @@ pub fn sanitize_file_name(name: &str) -> String {
             out.push(ch);
         }
     }
-    let trimmed = out.trim();
+    let trimmed = out
+        .trim_start_matches(char::is_whitespace)
+        .trim_end_matches(|c: char| c.is_whitespace() || c == '.');
     if trimmed.is_empty() {
-        "Item".to_string()
+        return "Item".to_string();
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    let is_reserved = matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if is_reserved {
+        format!("_{trimmed}")
     } else {
         trimmed.to_string()
     }
@@ -76,17 +107,37 @@ pub fn replace_case_insensitive(input: &str, search: &str, replacement: &str) ->
 }
 
 pub fn has_path_prefix(full_path: &str, prefix: &str) -> bool {
+    strip_path_prefix_ci(full_path, prefix).is_some()
+}
+
+/// Strips `prefix` from `full_path` case-insensitively on a path-segment boundary,
+/// returning the remaining slice at a valid UTF-8 char boundary.
+pub fn strip_path_prefix_ci<'a>(full_path: &'a str, prefix: &str) -> Option<&'a str> {
     if full_path.is_empty() || prefix.is_empty() {
-        return false;
+        return None;
     }
-    let p_norm = full_path.replace('/', "\\").trim_end_matches('\\').to_string();
-    let pre_norm = prefix.replace('/', "\\").trim_end_matches('\\').to_string();
-    if pre_norm.is_empty() {
-        return false;
+    let pre_norm = prefix.replace('/', "\\");
+    let pre_trimmed = pre_norm.trim_end_matches('\\');
+    if pre_trimmed.is_empty() {
+        return None;
     }
-    let p_lower = p_norm.to_lowercase();
-    let pre_lower = pre_norm.to_lowercase();
-    p_lower == pre_lower || p_lower.starts_with(&(pre_lower + "\\"))
+
+    let mut f_iter = full_path.char_indices();
+    for p_ch in pre_trimmed.chars() {
+        let (_, f_ch) = f_iter.next()?;
+        let f_cmp = if f_ch == '/' { '\\' } else { f_ch };
+        if !f_cmp.to_lowercase().eq(p_ch.to_lowercase()) {
+            return None;
+        }
+    }
+
+    let end_byte = f_iter.next().map_or(full_path.len(), |(idx, _)| idx);
+    let rem = &full_path[end_byte..];
+    if rem.is_empty() || rem.starts_with('\\') || rem.starts_with('/') {
+        Some(rem)
+    } else {
+        None
+    }
 }
 
 /// Expands Known Folder tokens (`%DOCUMENTS%`, `%SAVEDGAMES%`, `%LOCALAPPDATALOW%`, `%PUBLIC%`,
@@ -147,7 +198,7 @@ fn expand_remaining_env_vars(input: &str) -> String {
         let after = &rest[start + 1..];
         if let Some(end) = after.find('%') {
             let var_name = &after[..end];
-            if !var_name.is_empty() {
+            if !var_name.is_empty() && !var_name.contains('\\') && !var_name.contains('/') {
                 if let Ok(val) = std::env::var(var_name) {
                     out.push_str(&val);
                     rest = &after[end + 1..];
@@ -155,9 +206,7 @@ fn expand_remaining_env_vars(input: &str) -> String {
                 }
             }
             out.push('%');
-            out.push_str(var_name);
-            out.push('%');
-            rest = &after[end + 1..];
+            rest = after;
         } else {
             out.push_str(&rest[start..]);
             rest = "";
@@ -193,8 +242,7 @@ pub fn convert_to_portable_path(full_path: &str) -> String {
     .collect();
 
     for (base, token) in candidates {
-        if has_path_prefix(&norm, &base) {
-            let tail = &norm[base.len()..];
+        if let Some(tail) = strip_path_prefix_ci(&norm, &base) {
             return format!("{token}{tail}");
         }
     }
@@ -234,8 +282,7 @@ pub fn apply_redirects(expanded_path: &str, cfg: &AppConfig, is_restore: bool) -
     pairs.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
 
     for (from_prefix, to_prefix) in pairs {
-        if has_path_prefix(&norm_target, &from_prefix) {
-            let rem = &norm_target[from_prefix.len()..];
+        if let Some(rem) = strip_path_prefix_ci(&norm_target, &from_prefix) {
             return format!("{to_prefix}{rem}");
         }
     }
@@ -361,6 +408,26 @@ mod tests {
     fn sanitize_replaces_windows_forbidden_chars() {
         assert_eq!(sanitize_file_name("Game: The <Best>?"), "Game_ The _Best__");
         assert_eq!(sanitize_file_name("   "), "Item");
+        assert_eq!(sanitize_file_name("S.T.A.L.K.E.R."), "S.T.A.L.K.E.R");
+        assert_eq!(sanitize_file_name("CON"), "_CON");
+        assert_eq!(sanitize_file_name("nul"), "_nul");
+    }
+
+    #[test]
+    fn expand_remaining_env_vars_handles_stray_percent_before_var() {
+        let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".to_string());
+        let expanded = expand_portable_path(r"D:\100% Complete\%SystemDrive%\Saves");
+        assert_eq!(expanded, format!(r"D:\100% Complete\{drive}\Saves"));
+    }
+
+    #[test]
+    fn convert_to_portable_path_handles_cyrillic_and_mixed_case() {
+        if let Ok(docs) = known_folders::documents_dir() {
+            let docs_s = docs.to_string_lossy().to_string();
+            let sample = format!(r"{docs_s}\Мои Игры\Сохранения\slot.sav");
+            let portable = convert_to_portable_path(&sample);
+            assert_eq!(portable, r"%DOCUMENTS%\Мои Игры\Сохранения\slot.sav");
+        }
     }
 
     #[test]

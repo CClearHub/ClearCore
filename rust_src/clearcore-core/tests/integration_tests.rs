@@ -1,13 +1,16 @@
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use clearcore_core::backup::{perform_backup, perform_restore};
+use chrono::Local;
+use clearcore_core::backup::{has_item_changed_since, perform_backup, perform_restore};
 use clearcore_core::config::{get_storage_root, load_config_from_path};
+use clearcore_core::filters::{is_path_excluded, is_registry_excluded};
 use clearcore_core::models::{AppConfig, BackupItem, RedirectRule};
-use zip::ZipArchive;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 fn new_temp_env(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("clearcore_it_{tag}_{}", uuid::Uuid::new_v4()));
@@ -188,4 +191,128 @@ fn backup_and_restore_with_redirects_and_obs_assets() {
     assert_eq!(loaded.items.len(), 1);
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn zip_restore_blocks_zip_slip_handles_backslash_and_skips_meta_files() {
+    let root = new_temp_env("zip_security");
+    let app_dir = root.join("App");
+    let live_dir = root.join("LiveGame");
+    let archives_dir = app_dir.join("Storage").join("Archives");
+    fs::create_dir_all(&archives_dir).expect("mkdir archives");
+
+    let zip_path = archives_dir.join("Backup_2026-01-01_12-00-00.zip");
+    {
+        let file = fs::File::create(&zip_path).expect("create zip");
+        let mut zw = ZipWriter::new(file);
+        let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+        zw.start_file(r"Games\MyGame\save..bak", opts).expect("start save..bak");
+        zw.write_all(b"SAFE_SAVE").expect("write save..bak");
+
+        zw.start_file("Games/MyGame/_meta.json", opts).expect("start meta");
+        zw.write_all(b"{}").expect("write meta");
+
+        zw.start_file("Games/MyGame/ИНСТРУКЦИЯ_КУДА_КИДАТЬ.txt", opts).expect("start txt");
+        zw.write_all(b"manual").expect("write txt");
+
+        zw.start_file("Games/MyGame/ВОССТАНОВИТЬ_ВРУЧНУЮ.bat", opts).expect("start bat");
+        zw.write_all(b"@echo off").expect("write bat");
+
+        zw.start_file("Games/MyGame/../../evil.txt", opts).expect("start evil");
+        zw.write_all(b"PWNED").expect("write evil");
+
+        zw.finish().expect("finish zip");
+    }
+
+    let cfg = AppConfig {
+        items: vec![BackupItem {
+            id: "mygame".to_string(),
+            name: "MyGame".to_string(),
+            item_type: "Game".to_string(),
+            enabled: true,
+            paths: vec![live_dir.to_string_lossy().to_string()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let restored = perform_restore(&cfg, &app_dir, &["mygame".to_string()], |_, _| {})
+        .expect("restore from zip");
+    assert_eq!(restored, 1);
+
+    assert_eq!(fs::read(live_dir.join("save..bak")).expect("save..bak"), b"SAFE_SAVE");
+    assert!(!live_dir.join("_meta.json").exists(), "_meta.json must not leak");
+    assert!(!live_dir.join("ИНСТРУКЦИЯ_КУДА_КИДАТЬ.txt").exists());
+    assert!(!live_dir.join("ВОССТАНОВИТЬ_ВРУЧНУЮ.bat").exists());
+    assert!(!root.join("evil.txt").exists(), "Zip Slip must be blocked");
+    assert!(!live_dir.join("evil.txt").exists(), "Zip Slip must be blocked");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn has_item_changed_since_and_diff_skips_cyrillic_manual_files() {
+    let root = new_temp_env("diff_cyrillic");
+    let app_dir = root.join("App");
+    let src_game = root.join("SaveDir");
+    fs::create_dir_all(&app_dir).expect("mkdir app");
+    fs::create_dir_all(&src_game).expect("mkdir src");
+    fs::write(src_game.join("data.sav"), b"V1").expect("write v1");
+
+    let mut cfg = AppConfig {
+        language: "ru".to_string(),
+        backup_format: "both".to_string(),
+        create_zip_archive: true,
+        differential_limit: 2,
+        items: vec![BackupItem {
+            id: "g1".to_string(),
+            name: "Игра".to_string(),
+            item_type: "Game".to_string(),
+            enabled: true,
+            paths: vec![src_game.to_string_lossy().to_string()],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+
+    let past = Local::now() - chrono::Duration::seconds(60);
+    assert!(has_item_changed_since(&cfg.items[0], &cfg, past));
+
+    let _ = perform_backup(&mut cfg, &app_dir, |_, _| {}).expect("1st backup");
+    let after_backup = Local::now() + chrono::Duration::seconds(2);
+    assert!(!has_item_changed_since(&cfg.items[0], &cfg, after_backup));
+
+    thread::sleep(Duration::from_millis(1100));
+    fs::write(src_game.join("data.sav"), b"V2").expect("write v2");
+
+    let sum2 = perform_backup(&mut cfg, &app_dir, |_, _| {}).expect("2nd diff backup");
+    let diff_zip = sum2.created_archive.expect("diff zip");
+    let mut za = ZipArchive::new(fs::File::open(&diff_zip).expect("open diff")).expect("zip");
+    assert!(za.by_name("Games/Игра/ИНСТРУКЦИЯ_КУДА_КИДАТЬ.txt").is_err());
+    assert!(za.by_name("Games/Игра/ВОССТАНОВИТЬ_ВРУЧНУЮ.bat").is_err());
+    assert!(za.by_name("Games/Игра/_meta.json").is_err());
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn exclusions_and_registry_filters_cover_games_browsers_and_stores() {
+    let mut cfg = AppConfig {
+        exclude_store_screenshots: true,
+        exclusion_paths: vec!["*.tmp".to_string()],
+        exclusion_registry: vec![r"HKCU\Software\BlockedApp".to_string()],
+        ..Default::default()
+    };
+
+    assert!(!is_path_excluded(r"D:\Games\Witcher3\save.sav", &cfg));
+    assert!(is_path_excluded(r"C:\Users\u\AppData\Local\Google\Chrome\User Data\Default\Code Cache\a.bin", &cfg));
+    assert!(is_path_excluded(r"D:\Games\temp_save.TMP", &cfg));
+    assert!(is_path_excluded(r"C:\Program Files (x86)\Steam\userdata\123\760\remote\10\screenshots\1.jpg", &cfg));
+
+    cfg.exclude_store_screenshots = false;
+    assert!(!is_path_excluded(r"C:\Program Files (x86)\Steam\userdata\123\760\remote\10\screenshots\1.jpg", &cfg));
+
+    assert!(is_registry_excluded(r"HKEY_CURRENT_USER\Software\BlockedApp\Settings", &cfg));
+    assert!(!is_registry_excluded(r"HKEY_CURRENT_USER\Software\AllowedApp", &cfg));
 }

@@ -10,8 +10,8 @@ use iced::{Alignment, Background, Border, Color, Element, Length, Padding};
 use crate::icons::{self, svg_icon};
 use crate::state::{format_bytes, FilterTab, Message, SettingsTab};
 use crate::theme::{
-    card_style, danger_button_style, dark_fab_style, pill_button_style, scroll_style,
-    secondary_button_style, ThemePalette,
+    card_style, dark_fab_style, pill_button_style, scroll_style, secondary_button_style,
+    ThemePalette,
 };
 
 pub struct MainViewProps<'a> {
@@ -95,7 +95,7 @@ fn card_action_btn<'a>(
     is_danger: bool,
 ) -> Element<'a, Message> {
     let icon_color = if is_danger {
-        pal.danger
+        pal.subtle_text
     } else if is_accent {
         pal.accent_light
     } else {
@@ -114,7 +114,7 @@ fn card_action_btn<'a>(
     .padding(0);
 
     let styled = if is_danger {
-        btn.style(danger_button_style(pal, 12.0))
+        btn.style(secondary_button_style(pal, 12.0))
     } else if is_accent {
         btn.style(move |_, status| {
             let bg = match status {

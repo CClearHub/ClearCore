@@ -213,7 +213,6 @@ pub struct ThemePalette {
     pub danger_hover: Color,
     pub danger_soft: Color,
     pub danger_border: Color,
-    pub danger_on_text: Color,
 }
 
 impl ThemePalette {
@@ -310,7 +309,6 @@ impl ThemePalette {
             danger_hover: Rgb8::new(220, 38, 38).to_color(255),
             danger_soft: danger_rgb.to_color(if is_light { 36 } else { 48 }),
             danger_border: danger_rgb.to_color(145),
-            danger_on_text: Color::WHITE,
         }
     }
 }
@@ -430,30 +428,6 @@ pub fn pill_button_style(
                 offset: Vector::new(0.0, 4.0),
                 blur_radius: 12.0,
             },
-        }
-    }
-}
-
-pub fn danger_button_style(
-    pal: ThemePalette,
-    radius: f32,
-) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_, status| {
-        let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
-        let (bg, fg) = if hovered {
-            (pal.danger_hover, pal.danger_on_text)
-        } else {
-            (pal.danger_soft, pal.danger)
-        };
-        button::Style {
-            background: Some(Background::Color(bg)),
-            text_color: fg,
-            border: Border {
-                color: if hovered { pal.danger } else { pal.danger_border },
-                width: if hovered { 1.8 } else { 1.0 },
-                radius: Radius::from(radius),
-            },
-            shadow: Shadow::default(),
         }
     }
 }
