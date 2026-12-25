@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.svg" alt="ClearCore — Liquid Glass 3D" width="100%" />
+<img src="assets/banner.webp" alt="ClearCore — Liquid Glass 3D" width="100%" />
 
 # ClearCore
 
@@ -14,7 +14,7 @@ Single `.exe` with zero installation, native Rust core, and a GPU-accelerated **
 
 <br />
 <a href="https://t.me/clear_hub">
-  <img src="assets/telegram-banner-en.svg" alt="Telegram — ClearHub" width="720" />
+  <img src="assets/telegram-banner-en.webp" alt="Telegram — ClearHub" width="720" />
 </a>
 <br />
 
