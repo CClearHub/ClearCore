@@ -10,7 +10,7 @@ Single `.exe` with zero installation, native Rust core, and a GPU-accelerated **
 [![Release](https://img.shields.io/github/v/release/CClearHub/ClearCore?style=flat-square&labelColor=111111&color=2b2b2b)](https://github.com/CClearHub/ClearCore/releases/latest)
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-2b2b2b?style=flat-square&labelColor=111111&logo=windows&logoColor=e5e5e5)](https://github.com/CClearHub/ClearCore/releases/latest)
 [![Rust](https://img.shields.io/badge/Rust-wgpu%20%2B%20Iced-2b2b2b?style=flat-square&labelColor=111111&logo=rust&logoColor=e5e5e5)](https://github.com/CClearHub/ClearCore/releases/latest)
-[![License](https://img.shields.io/github/license/CClearHub/ClearCore?style=flat-square&labelColor=111111&color=2b2b2b)](LICENSE)
+[![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-2b2b2b?style=flat-square&labelColor=111111)](LICENSE)
 
 <br />
 <a href="https://t.me/clear_hub">
