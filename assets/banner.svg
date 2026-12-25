@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" fill="none">
+  <defs>
+    <style>
+      .silk-a {
+        will-change: transform;
+        animation: silkDriftA 16s ease-in-out infinite alternate;
+      }
+      .silk-b {
+        will-change: transform;
+        animation: silkDriftB 21s ease-in-out infinite alternate;
+      }
+      .silk-c {
+        will-change: transform;
+        animation: silkDriftC 13s ease-in-out infinite alternate;
+      }
+      .glass-sweep {
+        will-change: transform;
+        animation: glassSweep 7.5s infinite;
+      }
+      @keyframes silkDriftA {
+        0%   { transform: translate3d(-40px, -14px, 0) scale(1.00); }
+        50%  { transform: translate3d(36px, 12px, 0) scale(1.04); }
+        100% { transform: translate3d(-18px, 22px, 0) scale(1.01); }
+      }
+      @keyframes silkDriftB {
+        0%   { transform: translate3d(32px, 18px, 0) scale(1.03); }
+        50%  { transform: translate3d(-44px, -10px, 0) scale(0.99); }
+        100% { transform: translate3d(24px, -20px, 0) scale(1.04); }
+      }
+      @keyframes silkDriftC {
+        0%   { transform: translate3d(-20px, 12px, 0); }
+        100% { transform: translate3d(28px, -16px, 0); }
+      }
+      @keyframes glassSweep {
+        0%   { transform: translate3d(-460px, 0, 0); animation-timing-function: cubic-bezier(0.35, 0, 0.25, 1); }
+        48%  { transform: translate3d(1340px, 0, 0); }
+        100% { transform: translate3d(1340px, 0, 0); }
+      }
+    </style>
+
+    <clipPath id="bgClip">
+      <rect x="0.75" y="0.75" width="1198.5" height="338.5" rx="24" ry="24"/>
+    </clipPath>
+
+    <clipPath id="cardClip">
+      <rect x="190" y="56" width="820" height="228" rx="26" ry="26"/>
+    </clipPath>
+
+    <radialGradient id="vignette" cx="50%" cy="50%" r="65%">
+      <stop offset="0%" stop-color="#080808" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#040404" stop-opacity="0.78"/>
+    </radialGradient>
+
+    <linearGradient id="silkGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="35%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.48"/>
+      <stop offset="65%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="silkGrad2" x1="100%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#d4d4d4" stop-opacity="0"/>
+      <stop offset="40%" stop-color="#e5e5e5" stop-opacity="0.18"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="72%" stop-color="#d4d4d4" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#d4d4d4" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="glassBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <linearGradient id="glassRimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.46"/>
+      <stop offset="35%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="70%" stop-color="#ffffff" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.30"/>
+    </linearGradient>
+
+    <linearGradient id="pillRimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.24"/>
+    </linearGradient>
+
+    <linearGradient id="sweepGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="28%" stop-color="#ffffff" stop-opacity="0.04"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="72%" stop-color="#ffffff" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <filter id="silkBlur" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="22"/>
+    </filter>
+    <filter id="causticBlur" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+  </defs>
+
+  <!-- Monochrome dark base -->
+  <rect x="0.75" y="0.75" width="1198.5" height="338.5" rx="24" fill="#080808" stroke="#ffffff" stroke-opacity="0.14" stroke-width="1.5"/>
+
+  <!-- Animated silk shader waves -->
+  <g clip-path="url(#bgClip)">
+    <g class="silk-a" filter="url(#silkBlur)">
+      <path d="M -120,250 C 160,110 380,310 640,150 C 900,-10 1060,240 1320,100 L 1320,220 C 1060,350 900,100 640,260 C 380,410 160,210 -120,340 Z" fill="url(#silkGrad1)"/>
+    </g>
+    <g class="silk-b" filter="url(#silkBlur)">
+      <path d="M -140,80 C 140,220 420,10 700,170 C 960,320 1100,60 1340,180 L 1340,280 C 1100,160 960,410 700,260 C 420,100 140,310 -140,170 Z" fill="url(#silkGrad2)"/>
+    </g>
+    <g class="silk-c" filter="url(#causticBlur)" opacity="0.55">
+      <path d="M -80,290 C 200,170 460,250 740,120 C 960,20 1120,150 1280,80" stroke="#ffffff" stroke-opacity="0.28" stroke-width="3" fill="none"/>
+      <path d="M -80,110 C 220,210 480,70 780,200 C 980,285 1120,165 1280,235" stroke="#ffffff" stroke-opacity="0.20" stroke-width="2.5" fill="none"/>
+    </g>
+    <rect x="0" y="0" width="1200" height="340" fill="url(#vignette)"/>
+  </g>
+
+  <!-- 3D Liquid Glass centered card -->
+  <rect x="190" y="56" width="820" height="228" rx="26" fill="#0c0c0c" fill-opacity="0.52"/>
+  <rect x="190" y="56" width="820" height="228" rx="26" fill="url(#glassBodyGrad)" stroke="url(#glassRimGrad)" stroke-width="1.6"/>
+  <line x1="226" y1="57.5" x2="974" y2="57.5" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1"/>
+
+  <!-- White flashlight sweep across glass card -->
+  <g clip-path="url(#cardClip)">
+    <g class="glass-sweep">
+      <rect x="0" y="20" width="320" height="300" transform="skewX(-22)" fill="url(#sweepGrad)"/>
+    </g>
+  </g>
+
+  <!-- Title & subtitle -->
+  <text x="600" y="132" text-anchor="middle" fill="#FFFFFF" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="54" font-weight="800" letter-spacing="-0.5">ClearCore</text>
+  <text x="600" y="170" text-anchor="middle" fill="#D4D4D4" font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="19" font-weight="500">Портативные бэкапы сохранений игр и настроек программ для Windows</text>
+
+  <!-- 4 Monochrome 3D Glass Pills -->
+  <g font-family="Segoe UI, Inter, -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif" font-size="14" font-weight="600" fill="#F5F5F5" text-anchor="middle">
+    <rect x="260" y="204" width="154" height="38" rx="19" fill="#ffffff" fill-opacity="0.07" stroke="url(#pillRimGrad)" stroke-width="1.2"/>
+    <text x="337" y="228">Нативный Rust</text>
+
+    <rect x="430" y="204" width="166" height="38" rx="19" fill="#ffffff" fill-opacity="0.07" stroke="url(#pillRimGrad)" stroke-width="1.2"/>
+    <text x="513" y="228">Liquid Glass 3D</text>
+
+    <rect x="612" y="204" width="154" height="38" rx="19" fill="#ffffff" fill-opacity="0.07" stroke="url(#pillRimGrad)" stroke-width="1.2"/>
+    <text x="689" y="228">12 500+ игр</text>
+
+    <rect x="782" y="204" width="158" height="38" rx="19" fill="#ffffff" fill-opacity="0.07" stroke="url(#pillRimGrad)" stroke-width="1.2"/>
+    <text x="861" y="228">Один .exe</text>
+  </g>
+</svg>
