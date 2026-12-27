@@ -108,6 +108,6 @@
 
 <div align="center">
 
-[Скачать последний релиз](https://github.com/CClearHub/ClearCore/releases/latest) · [Telegram-канал ClearHub](https://t.me/clear_hub) · [Лицензия MIT](LICENSE)
+[Скачать последний релиз](https://github.com/CClearHub/ClearCore/releases/latest) · [Telegram-канал ClearHub](https://t.me/clear_hub) · [Лицензия (All Rights Reserved)](LICENSE)
 
 </div>

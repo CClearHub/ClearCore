@@ -84,6 +84,6 @@ Requirements: Windows 10 or 11 (x64) with DirectX 12 or Vulkan support.
 
 <div align="center">
 
-[Download Latest Release](https://github.com/CClearHub/ClearCore/releases/latest) · [Telegram — ClearHub](https://t.me/clear_hub) · [MIT License](LICENSE)
+[Download Latest Release](https://github.com/CClearHub/ClearCore/releases/latest) · [Telegram — ClearHub](https://t.me/clear_hub) · [License (All Rights Reserved)](LICENSE)
 
 </div>
