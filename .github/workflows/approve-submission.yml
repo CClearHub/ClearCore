@@ -1,0 +1,45 @@
+name: Approve Game Submission
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  approve:
+    if: github.event.label.name == 'approved' && contains(github.event.issue.labels.*.name, 'game-submission')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install pyyaml
+
+      - name: Apply issue submission to manifests
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: python tools/apply_issue_submission.py
+
+      - name: Commit, push, and close issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if [ -n "$(git status --porcelain data/custom_manifest.yaml data/manifest.yaml)" ]; then
+            git add data/custom_manifest.yaml data/manifest.yaml
+            git commit -m "chore: add approved game submission #${ISSUE_NUMBER}"
+            git push
+          fi
+          gh issue comment "${ISSUE_NUMBER}" --body "Merged into \`data/custom_manifest.yaml\` and \`data/manifest.yaml\`."
+          gh issue close "${ISSUE_NUMBER}"
