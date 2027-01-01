@@ -28,7 +28,7 @@ Single `.exe` with zero installation, native Rust core, and a GPU-accelerated **
 
 ## Features
 
-- **Automatic save scanner for 12,500+ games.** Supports Steam, Epic Games, GOG, Origin / EA, Ubisoft Connect, Microsoft Store, and custom game folders. The save database updates directly from the app.
+- **Automatic game save scanner.** Supports Steam, Epic Games, GOG, Origin / EA, Ubisoft Connect, Microsoft Store, and custom game folders.
 - **Any app, any path.** Drag & drop a `.lnk` or `.exe` into the window and ClearCore locates its data in `AppData`, `ProgramData`, `Documents`, portable folders, and the Windows Registry.
 - **Safe incremental backups.** Save as plain folders, ZIP archives (including differential backups), or both. *Only Constructive* mode prevents overwriting a good backup if source files go missing.
 - **Smart PC & drive migration.** Automatically remaps `%USERPROFILE%`, `%APPDATA%`, drive letters, and custom path redirects on restore, and warns about running browsers or missing admin rights.
@@ -73,7 +73,7 @@ Requirements: Windows 10 or 11 (x64) with DirectX 12 or Vulkan support.
 
 ## Settings
 
-- **General:** language & UI scale (`100%–200%`), scanner & cloud-store filters, backup format & retention limits, startup/shutdown automation, `Storage` path, manifest updates, `rclone` cloud sync, custom game folders, exclusions, and path redirects.
+- **General:** language & UI scale (`100%–200%`), scanner & cloud-store filters, backup format & retention limits, startup/shutdown automation, `Storage` path, `rclone` cloud sync, custom game folders, exclusions, and path redirects.
 - **Appearance:**
   - **Mode:** Light / Dark.
   - **Animated background:** toggle & custom wave color.
