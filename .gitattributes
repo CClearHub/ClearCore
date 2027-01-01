@@ -1,3 +1,5 @@
-﻿tools/*.py linguist-detectable=false
-tools/cf_worker/** linguist-detectable=false
+*.py linguist-vendored
+*.py linguist-detectable=false
+tools/manifest_schema.rs linguist-detectable=true
+tools/manifest_schema.rs linguist-language=Rust
 data/** linguist-vendored

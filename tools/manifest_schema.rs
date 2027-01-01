@@ -1,4 +1,4 @@
-﻿//! Public schema constants for ClearCore data/manifest.yaml and data/custom_manifest.yaml.
+//! Public schema constants for ClearCore data/manifest.yaml and data/custom_manifest.yaml.
 
 pub const MANIFEST_PLACEHOLDERS: &[&str] = &[
     "<home>",
