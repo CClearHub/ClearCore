@@ -1,8 +1,18 @@
 name: Update Game Save Database
 
 on:
-  schedule:
-    - cron: '0 3 * * 0'
+  push:
+    branches: [main]
+    paths:
+      - 'data/custom_manifest.yaml'
+      - 'tools/merge_manifest.py'
+      - '.github/workflows/update-manifest.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'data/custom_manifest.yaml'
+      - 'data/manifest.yaml'
+      - 'tools/merge_manifest.py'
   workflow_dispatch:
 
 permissions:
@@ -15,19 +25,30 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download latest manifest
-        run: |
-          mkdir -p data
-          curl -fsSL "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/master/data/manifest.yaml" -o data/manifest.yaml
-          sed -i '/GameLiftAccessKeyId/d' data/manifest.yaml
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install pyyaml
+
+      - name: Validate manifest (PR)
+        if: github.event_name == 'pull_request'
+        run: python tools/merge_manifest.py --check
+
+      - name: Merge custom_manifest into manifest.yaml
+        if: github.event_name != 'pull_request'
+        run: python tools/merge_manifest.py
 
       - name: Commit and push if changed
+        if: github.event_name != 'pull_request'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           if [ -n "$(git status --porcelain data/manifest.yaml)" ]; then
             git add data/manifest.yaml
-            git commit -m "chore: update game save database"
+            git commit -m "chore: merge custom_manifest into game save database"
             git push
           else
             echo "No changes to manifest.yaml"

@@ -1,0 +1,29 @@
+# ClearCore Custom Game Save Manifest
+# Add new games or override existing entries here.
+# GitHub Actions (and `python tools/merge_manifest.py`) will merge this file into `data/manifest.yaml`.
+#
+# Supported path placeholders (see `rust_src/clearcore-core/src/scanner.rs`):
+#   <home>                     - User profile (%USERPROFILE%)
+#   <winDocuments>             - Documents
+#   <winSavedGames>            - Saved Games
+#   <winAppData>               - AppData\Roaming
+#   <winLocalAppData>          - AppData\Local
+#   <winLocalAppDataLow>       - AppData\LocalLow
+#   <winProgramData>           - ProgramData
+#   <winPublic>                - Public
+#   <base>                     - Game install directory
+#   <root>/userdata/<storeUserId> - Steam userdata/<SteamID3>
+#
+# Example:
+# "My Custom Game":
+#   files:
+#     "<winLocalAppDataLow>/MyStudio/MyGame/Saves":
+#       tags:
+#         - save
+#       when:
+#         - os: windows
+#   installDir:
+#     MyGame: {}
+#   steam:
+#     id: 123456
+{}
