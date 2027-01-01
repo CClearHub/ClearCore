@@ -1,0 +1,3 @@
+﻿tools/*.py linguist-detectable=false
+tools/cf_worker/** linguist-detectable=false
+data/** linguist-vendored
